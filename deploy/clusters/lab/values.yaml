@@ -3,7 +3,7 @@ fullnameOverride: kube-health-ui
 mode: hub
 image:
   repository: registry.local.cloud:5000/playcehealth/kube-health-ui
-  tag: "0.5.0"
+  tag: "0.6.0"
 cluster:
   id: lab
   name: Lab cluster

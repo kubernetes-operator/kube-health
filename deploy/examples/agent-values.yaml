@@ -5,7 +5,7 @@
 mode: agent
 image:
   repository: registry.local.cloud:5000/playcehealth/kube-health-ui   # must be pullable from the target cluster
-  tag: "0.5.0"
+  tag: "0.6.0"
 cluster:
   id: prod-b            # must equal the cluster_id registered in the hub
   name: Production B
