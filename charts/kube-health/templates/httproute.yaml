@@ -9,5 +9,6 @@ spec:
   hostnames: {{- toYaml .Values.httpRoute.hostnames | nindent 4 }}
   rules:
     - matches: [{ path: { type: PathPrefix, value: / } }]
-      backendRefs: [{ name: {{ include "kh.fullname" . }}, port: {{ .Values.service.port }} }]
+      # explicit API defaults (group/kind/weight) so ArgoCD does not report drift
+      backendRefs: [{ group: "", kind: Service, name: {{ include "kh.fullname" . }}, port: {{ .Values.service.port }}, weight: 1 }]
 {{- end }}
