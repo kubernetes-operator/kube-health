@@ -1,0 +1,84 @@
+# -- hub: UI + login/admin + local collector + agent ingest | agent: headless collector pushing to a hub
+mode: hub
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: registry.local.cloud:5000/playcehealth/kube-health-ui
+  tag: ""            # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+cluster:
+  id: ""             # required, stable identifier (lowercase, digits, -). Must match the hub registration for agents.
+  name: ""           # display name (hub registry name wins for agents)
+
+collect:
+  enabled: true      # hub: also collect this cluster locally
+  intervalSeconds: 15
+  prometheusUrl: http://prometheus-stack-kube-prom-prometheus.monitoring.svc:9090
+  hubbleAddr: http://hubble-relay.kube-system.svc:80   # "" to disable flow collection
+
+hub:
+  stateSecretName: kube-health-state   # created/updated by the app itself (not templated → no GitOps drift)
+  sessionTTLHours: 12
+  cookieSecure: true                   # keep true behind TLS
+  agentStaleSeconds: 60
+  bootstrap:
+    # Secret created by the operator (never by this chart):
+    #   kubectl -n <ns> create secret generic kube-health-bootstrap \
+    #     --from-literal=session-key="$(openssl rand -base64 48)" --from-literal=admin-password='<12+ chars>'
+    existingSecret: kube-health-bootstrap
+    sessionKeyKey: session-key
+    adminPasswordKey: admin-password
+
+agent:
+  hubUrl: ""                     # e.g. https://health.example.com
+  existingSecret: kube-health-agent
+  tokenKey: token                # token issued in hub Admin → Clusters
+
+serviceAccount:
+  create: true
+  name: ""
+rbac:
+  create: true
+  leases: true                   # read kube-scheduler / kube-controller-manager leases in kube-system
+
+service:
+  type: ClusterIP
+  port: 80
+
+httpRoute:
+  enabled: false
+  hostnames: []
+  parentRefs: []
+  #  - { group: gateway.networking.k8s.io, kind: Gateway, name: gateway, namespace: default, sectionName: https }
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts: []          # [{ host: health.example.com, paths: [{ path: /, pathType: Prefix }] }]
+  tls: []
+
+resources:
+  requests: { cpu: 50m, memory: 96Mi }
+  limits: { cpu: 500m, memory: 384Mi }
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  seccompProfile: { type: RuntimeDefault }
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: [ALL] }
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+extraEnv: []

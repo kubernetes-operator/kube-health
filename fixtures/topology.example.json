@@ -1,0 +1,413 @@
+{
+  "schema_version": "0.2",
+  "demo": true,
+  "generated_at": "2026-11-27T07:00:00Z",
+  "clusters": [
+    {
+      "cluster_id": "prod-a",
+      "name": "Production A",
+      "cni": "Cilium",
+      "health": "healthy",
+      "collector_state": "connected",
+      "observed_at": "2026-11-27T07:00:00Z"
+    },
+    {
+      "cluster_id": "prod-b",
+      "name": "Production B",
+      "cni": "Calico",
+      "health": "critical",
+      "collector_state": "connected",
+      "observed_at": "2026-11-27T07:00:00Z"
+    },
+    {
+      "cluster_id": "dev-c",
+      "name": "Development C",
+      "cni": "Cilium",
+      "health": "degraded",
+      "collector_state": "connected",
+      "observed_at": "2026-11-27T07:00:00Z"
+    }
+  ],
+  "nodes": [
+    {
+      "cluster_id": "prod-a",
+      "id": "vip",
+      "uid": null,
+      "kind": "VIP",
+      "name": "Service VIP",
+      "namespace": null,
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": []
+    },
+    {
+      "cluster_id": "prod-a",
+      "id": "gateway",
+      "uid": null,
+      "kind": "Gateway",
+      "name": "gateway",
+      "namespace": "web",
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": []
+    },
+    {
+      "cluster_id": "prod-a",
+      "id": "svc",
+      "uid": "demo-svc-a",
+      "kind": "Service",
+      "name": "nginx",
+      "namespace": "web",
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": []
+    },
+    {
+      "cluster_id": "prod-a",
+      "id": "pod",
+      "uid": "demo-pod-a",
+      "kind": "Pod",
+      "name": "nginx-01",
+      "namespace": "web",
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": [
+        {
+          "name": "http_requests",
+          "value": 320,
+          "unit": "requests/s",
+          "source": "demo",
+          "observed_at": "2026-11-27T07:00:00Z",
+          "window_seconds": 60,
+          "observation": "observed"
+        },
+        {
+          "name": "http_p95",
+          "value": 24,
+          "unit": "ms",
+          "source": "demo",
+          "observed_at": "2026-11-27T07:00:00Z",
+          "window_seconds": 60,
+          "observation": "observed"
+        }
+      ]
+    },
+    {
+      "cluster_id": "prod-a",
+      "id": "worker",
+      "uid": "demo-node-a",
+      "kind": "Node",
+      "name": "Worker-01",
+      "namespace": null,
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": []
+    },
+    {
+      "cluster_id": "prod-a",
+      "id": "dns",
+      "uid": null,
+      "kind": "Deployment",
+      "name": "CoreDNS",
+      "namespace": "kube-system",
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": []
+    },
+    {
+      "cluster_id": "prod-a",
+      "id": "pvc",
+      "uid": "demo-pvc-a",
+      "kind": "PersistentVolumeClaim",
+      "name": "shared-data",
+      "namespace": "web",
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": []
+    },
+    {
+      "cluster_id": "prod-a",
+      "id": "pv",
+      "uid": null,
+      "kind": "PersistentVolume",
+      "name": "pv-a",
+      "namespace": null,
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": []
+    },
+    {
+      "cluster_id": "prod-a",
+      "id": "sc",
+      "uid": null,
+      "kind": "StorageClass",
+      "name": "nfs-nas-sc",
+      "namespace": null,
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": []
+    },
+    {
+      "cluster_id": "prod-a",
+      "id": "external",
+      "uid": null,
+      "kind": "External",
+      "name": "External API",
+      "namespace": null,
+      "health": "unknown",
+      "observation": "not_observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": [
+        {
+          "name": "latency",
+          "value": null,
+          "unit": "ms",
+          "source": "demo",
+          "observed_at": "2026-11-27T07:00:00Z",
+          "window_seconds": 60,
+          "observation": "not_observed"
+        }
+      ]
+    },
+    {
+      "cluster_id": "prod-b",
+      "id": "worker",
+      "uid": "demo-node-b",
+      "kind": "Node",
+      "name": "Worker-01",
+      "namespace": null,
+      "health": "critical",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": [
+        {
+          "name": "drop_ratio",
+          "value": 28,
+          "unit": "%",
+          "source": "demo",
+          "observed_at": "2026-11-27T07:00:00Z",
+          "window_seconds": 60,
+          "observation": "observed"
+        }
+      ]
+    },
+    {
+      "cluster_id": "prod-b",
+      "id": "pod",
+      "uid": "demo-pod-b",
+      "kind": "Pod",
+      "name": "nginx-01",
+      "namespace": "web",
+      "health": "degraded",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": []
+    },
+    {
+      "cluster_id": "dev-c",
+      "id": "dns",
+      "uid": null,
+      "kind": "Deployment",
+      "name": "CoreDNS",
+      "namespace": "kube-system",
+      "health": "degraded",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": [
+        {
+          "name": "dns_requests",
+          "value": 2100,
+          "unit": "queries/s",
+          "source": "demo",
+          "observed_at": "2026-11-27T07:00:00Z",
+          "window_seconds": 60,
+          "observation": "observed"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "cluster_id": "prod-a",
+      "id": "vip-gw",
+      "source_id": "vip",
+      "destination_id": "gateway",
+      "kind": "ingress",
+      "evidence": "observed",
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": [
+        {
+          "name": "requests",
+          "value": 320,
+          "unit": "requests/s",
+          "source": "demo",
+          "observed_at": "2026-11-27T07:00:00Z",
+          "window_seconds": 60,
+          "observation": "observed"
+        }
+      ]
+    },
+    {
+      "cluster_id": "prod-a",
+      "id": "gw-svc",
+      "source_id": "gateway",
+      "destination_id": "svc",
+      "kind": "ingress",
+      "evidence": "declared",
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": []
+    },
+    {
+      "cluster_id": "prod-a",
+      "id": "svc-pod",
+      "source_id": "svc",
+      "destination_id": "pod",
+      "kind": "internal",
+      "evidence": "observed",
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": [
+        {
+          "name": "requests",
+          "value": 320,
+          "unit": "requests/s",
+          "source": "demo",
+          "observed_at": "2026-11-27T07:00:00Z",
+          "window_seconds": 60,
+          "observation": "observed"
+        }
+      ]
+    },
+    {
+      "cluster_id": "prod-a",
+      "id": "pod-worker",
+      "source_id": "pod",
+      "destination_id": "worker",
+      "kind": "ownership",
+      "evidence": "declared",
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": []
+    },
+    {
+      "cluster_id": "prod-a",
+      "id": "pod-dns",
+      "source_id": "pod",
+      "destination_id": "dns",
+      "kind": "dns",
+      "evidence": "observed",
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": [
+        {
+          "name": "dns_requests",
+          "value": 140,
+          "unit": "queries/s",
+          "source": "demo",
+          "observed_at": "2026-11-27T07:00:00Z",
+          "window_seconds": 60,
+          "observation": "observed"
+        }
+      ]
+    },
+    {
+      "cluster_id": "prod-a",
+      "id": "pod-pvc",
+      "source_id": "pod",
+      "destination_id": "pvc",
+      "kind": "storage",
+      "evidence": "declared",
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": []
+    },
+    {
+      "cluster_id": "prod-a",
+      "id": "pvc-pv",
+      "source_id": "pvc",
+      "destination_id": "pv",
+      "kind": "binding",
+      "evidence": "declared",
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": []
+    },
+    {
+      "cluster_id": "prod-a",
+      "id": "pv-sc",
+      "source_id": "pv",
+      "destination_id": "sc",
+      "kind": "binding",
+      "evidence": "declared",
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": []
+    },
+    {
+      "cluster_id": "prod-a",
+      "id": "pod-external",
+      "source_id": "pod",
+      "destination_id": "external",
+      "kind": "egress",
+      "evidence": "inferred",
+      "health": "unknown",
+      "observation": "not_observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": []
+    },
+    {
+      "cluster_id": "prod-b",
+      "id": "pod-worker",
+      "source_id": "pod",
+      "destination_id": "worker",
+      "kind": "ownership",
+      "evidence": "declared",
+      "health": "healthy",
+      "observation": "observed",
+      "source": "demo",
+      "observed_at": "2026-11-27T07:00:00Z",
+      "metrics": []
+    }
+  ]
+}

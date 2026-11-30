@@ -1,0 +1,1 @@
+{ "name": "lab", "server": "https://kubernetes.default.svc", "namespace": "playcehealth", "mode": "hub" }

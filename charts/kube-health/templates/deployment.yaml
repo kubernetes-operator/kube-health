@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "kh.fullname" . }}
+  labels: {{- include "kh.labels" . | nindent 4 }}
+spec:
+  replicas: 1   # state + flow window are per-process; scale-out is not supported yet
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: {{- include "kh.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "kh.labels" . | nindent 8 }}{{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "kh.serviceAccountName" . }}
+      automountServiceAccountToken: true
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: {{ ternary "health-api" "agent" (eq .Values.mode "hub") }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports: [{ name: http, containerPort: 8080 }]
+          env:
+            - { name: MODE, value: {{ .Values.mode | quote }} }
+            - { name: CLUSTER_ID, value: {{ .Values.cluster.id | quote }} }
+            - { name: CLUSTER_NAME, value: {{ .Values.cluster.name | default .Values.cluster.id | quote }} }
+            - { name: COLLECT_INTERVAL, value: {{ .Values.collect.intervalSeconds | quote }} }
+            - { name: PROM_URL, value: {{ .Values.collect.prometheusUrl | quote }} }
+            - { name: HUBBLE_ADDR, value: {{ .Values.collect.hubbleAddr | quote }} }
+            {{- if eq .Values.mode "hub" }}
+            - { name: LOCAL_COLLECT, value: {{ .Values.collect.enabled | quote }} }
+            - { name: STATE_SECRET, value: {{ .Values.hub.stateSecretName | quote }} }
+            - { name: SESSION_TTL_HOURS, value: {{ .Values.hub.sessionTTLHours | quote }} }
+            - { name: COOKIE_SECURE, value: {{ .Values.hub.cookieSecure | quote }} }
+            - { name: AGENT_STALE_SECONDS, value: {{ .Values.hub.agentStaleSeconds | quote }} }
+            - name: SESSION_KEY
+              valueFrom: { secretKeyRef: { name: {{ .Values.hub.bootstrap.existingSecret }}, key: {{ .Values.hub.bootstrap.sessionKeyKey }}, optional: true } }
+            - name: ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ .Values.hub.bootstrap.existingSecret }}, key: {{ .Values.hub.bootstrap.adminPasswordKey }}, optional: true } }
+            {{- else }}
+            - { name: HUB_URL, value: {{ .Values.agent.hubUrl | quote }} }
+            - name: AGENT_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ .Values.agent.existingSecret }}, key: {{ .Values.agent.tokenKey }} } }
+            {{- end }}
+            {{- with .Values.extraEnv }}{{ toYaml . | nindent 12 }}{{- end }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          readinessProbe: { httpGet: { path: /readyz, port: http }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 20 }
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}

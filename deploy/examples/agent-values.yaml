@@ -1,0 +1,17 @@
+# Example: another cluster as an agent. Copy to deploy/clusters/<name>/values.yaml together with a cluster.json
+#   { "name": "<name>", "server": "<ArgoCD cluster server URL>", "namespace": "playcehealth", "mode": "agent" }
+# Before syncing, create the token Secret in the target cluster (token from hub Admin → Clusters):
+#   kubectl -n playcehealth create secret generic kube-health-agent --from-literal=token='<token>'
+mode: agent
+image:
+  repository: registry.local.cloud:5000/playcehealth/kube-health-ui   # must be pullable from the target cluster
+  tag: "0.5.0"
+cluster:
+  id: prod-b            # must equal the cluster_id registered in the hub
+  name: Production B
+agent:
+  hubUrl: https://health.studiobasa.com
+  existingSecret: kube-health-agent
+collect:
+  prometheusUrl: http://prometheus-operated.monitoring.svc:9090   # adjust per cluster
+  hubbleAddr: http://hubble-relay.kube-system.svc:80              # "" if the cluster has no Cilium/Hubble

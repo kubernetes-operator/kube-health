@@ -1,0 +1,325 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:kube-health:topology:v0.2",
+  "title": "Proposed UI topology snapshot (not wired to original mockup)",
+  "$defs": {
+    "metric": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "window_seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "observation": {
+          "enum": [
+            "observed",
+            "stale",
+            "not_observed",
+            "not_supported"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "unit",
+        "source",
+        "observed_at",
+        "window_seconds",
+        "observation"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "observation": {
+                "enum": [
+                  "not_observed",
+                  "not_supported"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cluster_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "namespace": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "health": {
+          "enum": [
+            "healthy",
+            "degraded",
+            "critical",
+            "unknown"
+          ]
+        },
+        "observation": {
+          "enum": [
+            "observed",
+            "stale",
+            "not_observed",
+            "not_supported"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/metric"
+          }
+        }
+      },
+      "required": [
+        "cluster_id",
+        "id",
+        "uid",
+        "kind",
+        "name",
+        "namespace",
+        "health",
+        "observation",
+        "source",
+        "observed_at",
+        "metrics"
+      ]
+    },
+    "edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cluster_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "destination_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "ingress",
+            "egress",
+            "internal",
+            "cross_namespace",
+            "dns",
+            "storage",
+            "control",
+            "cni",
+            "ownership",
+            "binding"
+          ]
+        },
+        "evidence": {
+          "enum": [
+            "observed",
+            "declared",
+            "inferred"
+          ]
+        },
+        "health": {
+          "enum": [
+            "healthy",
+            "degraded",
+            "critical",
+            "unknown"
+          ]
+        },
+        "observation": {
+          "enum": [
+            "observed",
+            "stale",
+            "not_observed",
+            "not_supported"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/metric"
+          }
+        }
+      },
+      "required": [
+        "cluster_id",
+        "id",
+        "source_id",
+        "destination_id",
+        "kind",
+        "evidence",
+        "health",
+        "observation",
+        "source",
+        "observed_at",
+        "metrics"
+      ]
+    },
+    "cluster": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cluster_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cni": {
+          "type": "string",
+          "minLength": 1
+        },
+        "health": {
+          "enum": [
+            "healthy",
+            "degraded",
+            "critical",
+            "unknown"
+          ]
+        },
+        "collector_state": {
+          "enum": [
+            "connected",
+            "disconnected",
+            "unknown"
+          ]
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "cluster_id",
+        "name",
+        "cni",
+        "health",
+        "collector_state",
+        "observed_at"
+      ]
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "0.2"
+    },
+    "demo": {
+      "type": "boolean"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "clusters": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/cluster"
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/node"
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/edge"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "demo",
+    "generated_at",
+    "clusters",
+    "nodes",
+    "edges"
+  ]
+}

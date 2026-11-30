@@ -1,0 +1,13 @@
+{{- if and (eq .Values.mode "hub") .Values.httpRoute.enabled }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "kh.fullname" . }}
+  labels: {{- include "kh.labels" . | nindent 4 }}
+spec:
+  parentRefs: {{- toYaml .Values.httpRoute.parentRefs | nindent 4 }}
+  hostnames: {{- toYaml .Values.httpRoute.hostnames | nindent 4 }}
+  rules:
+    - matches: [{ path: { type: PathPrefix, value: / } }]
+      backendRefs: [{ name: {{ include "kh.fullname" . }}, port: {{ .Values.service.port }} }]
+{{- end }}

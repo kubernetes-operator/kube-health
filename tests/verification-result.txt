@@ -1,0 +1,16 @@
+JSON Schema/fixture and cluster-scoped edge references: PASS (separate test).
+File URL and localhost navigation blocked by sandbox browser policy; in-memory HTML test attempted.
+Cluster initial: Kubernetes Health & Traffic Topology
+namespace navigation PASS
+node navigation PASS
+fleet navigation PASS
+cluster navigation PASS
+Namespace api PASS
+DNS scenario selection PASS
+Pause/resume controls PASS
+Control-Plane selection PASS
+Cluster selection PASS
+JS errors: [] External HTTP requests: []
+Scope: basic in-memory smoke test only; full acceptance, mobile, visual regression, live integration not tested.
+
+기준 HTML 2개 원본 byte-level 비교: PASS.

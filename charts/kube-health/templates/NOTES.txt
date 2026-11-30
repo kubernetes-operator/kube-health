@@ -1,0 +1,14 @@
+kube-health {{ .Chart.AppVersion }} installed in {{ .Values.mode }} mode (cluster.id={{ .Values.cluster.id }}).
+{{- if eq .Values.mode "hub" }}
+
+1) Bootstrap Secret (create it yourself; the chart never generates credentials):
+   kubectl -n {{ .Release.Namespace }} create secret generic {{ .Values.hub.bootstrap.existingSecret }} \
+     --from-literal={{ .Values.hub.bootstrap.sessionKeyKey }}="$(openssl rand -base64 48)" \
+     --from-literal={{ .Values.hub.bootstrap.adminPasswordKey }}='<12+ characters>'
+   kubectl -n {{ .Release.Namespace }} rollout restart deploy/{{ include "kh.fullname" . }}
+2) Log in as "admin", then register other clusters in Admin → Clusters to get agent tokens.
+{{- else }}
+
+Agent pushes to {{ .Values.agent.hubUrl }} every {{ .Values.collect.intervalSeconds }}s.
+Check: kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "kh.fullname" . }} -- wget -qO- localhost:8080/readyz
+{{- end }}

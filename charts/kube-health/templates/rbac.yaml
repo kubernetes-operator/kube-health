@@ -1,0 +1,81 @@
+{{- if .Values.rbac.create }}
+# Read-only cluster access for the collector (no Secrets/ConfigMaps, no write verbs).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kh.fullname" . }}-read
+  labels: {{- include "kh.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [nodes, pods, services, namespaces, persistentvolumeclaims, persistentvolumes]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gateways, httproutes]
+    verbs: [get, list, watch]
+  - apiGroups: [cilium.io]
+    resources: [ciliumnodes]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "kh.fullname" . }}-read
+  labels: {{- include "kh.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ include "kh.fullname" . }}-read }
+subjects: [{ kind: ServiceAccount, name: {{ include "kh.serviceAccountName" . }}, namespace: {{ .Release.Namespace }} }]
+{{- if .Values.rbac.leases }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kh.fullname" . }}-leases
+  namespace: kube-system
+  labels: {{- include "kh.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [kube-scheduler, kube-controller-manager]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kh.fullname" . }}-leases
+  namespace: kube-system
+  labels: {{- include "kh.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ include "kh.fullname" . }}-leases }
+subjects: [{ kind: ServiceAccount, name: {{ include "kh.serviceAccountName" . }}, namespace: {{ .Release.Namespace }} }]
+{{- end }}
+{{- if eq .Values.mode "hub" }}
+---
+# Hub state (users/clusters/settings/audit) lives in one app-owned Secret in this namespace.
+# "create" cannot be limited by resourceNames; get/update are limited to the state Secret.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kh.fullname" . }}-state
+  labels: {{- include "kh.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ .Values.hub.stateSecretName | quote }}]
+    verbs: [get, update, patch]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kh.fullname" . }}-state
+  labels: {{- include "kh.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ include "kh.fullname" . }}-state }
+subjects: [{ kind: ServiceAccount, name: {{ include "kh.serviceAccountName" . }}, namespace: {{ .Release.Namespace }} }]
+{{- end }}
+{{- end }}

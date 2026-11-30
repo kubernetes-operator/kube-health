@@ -1,0 +1,36 @@
+# One Application per directory deploy/clusters/<name>/ (cluster.json + values.yaml).
+# hub on the lab cluster, agents on other clusters (they must be registered in ArgoCD: `argocd cluster add`).
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: kube-health
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: https://github.com/kubernetes-operator/kube-health.git
+        revision: main
+        files:
+          - path: deploy/clusters/*/cluster.json
+  template:
+    metadata:
+      name: 'kube-health-{{ .name }}'
+      labels: { app.kubernetes.io/part-of: kube-health, kube-health/mode: '{{ .mode }}' }
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/kubernetes-operator/kube-health.git
+        targetRevision: main
+        path: charts/kube-health
+        helm:
+          releaseName: kube-health
+          valueFiles:
+            - '../../deploy/clusters/{{ .name }}/values.yaml'
+      destination:
+        server: '{{ .server }}'
+        namespace: '{{ .namespace }}'
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
+        syncOptions: [CreateNamespace=true, ServerSideApply=true]

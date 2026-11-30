@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Kubernetes Health & Traffic Topology</title>
+<link rel="stylesheet" href="src/styles/app.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<div class="shell" role="banner">
+  <strong>KUBE HEALTH / v0.2</strong>
+  <nav id="nav" aria-label="화면 메뉴">
+    <button type="button" data-page="cluster">Cluster Overview</button>
+    <button type="button" data-page="namespace">Namespace Overview</button>
+    <button type="button" data-page="node">Node Overview</button>
+    <button type="button" data-page="fleet">Multi-Cluster</button>
+    <button type="button" data-page="admin" class="hidden" id="nav-admin">Admin</button>
+  </nav>
+  <div class="spacer"></div>
+  <label>Cluster <select id="cluster" aria-label="Cluster 선택"></select></label>
+  <span class="tag" id="mode-tag" title="데이터 모드">DEMO / OFFLINE</span>
+  <span class="user hidden" id="user-box"><span id="user-name"></span> <button type="button" id="pw-btn">비밀번호 변경</button> <button type="button" id="logout-btn">로그아웃</button></span>
+</div>
+<header>
+  <div><h1 id="heading">Kubernetes Health & Traffic Topology</h1><small id="subtitle"></small></div>
+  <div class="tag" id="scope"></div>
+</header>
+<main id="main" tabindex="-1">
+  <div class="toolbar" id="tools">
+    <strong id="targetLabel" class="hidden">대상</strong>
+    <select id="target" class="hidden" aria-label="범위 선택"></select>
+    <span class="muted" id="scenarioLabel">시나리오</span>
+    <select id="scenario" aria-label="장애 시나리오"></select>
+    <span class="muted">관측 계층</span>
+    <div id="filters" role="group" aria-label="관측 계층 필터"></div>
+    <button type="button" id="pause" aria-pressed="false">흐름 일시정지</button>
+    <span class="stamp" id="stamp"></span>
+  </div>
+  <div class="banner hidden" id="banner" role="status"></div>
+  <div class="stats" id="stats"></div>
+  <div id="fleet" class="hidden"></div>
+  <div id="admin" class="hidden"></div>
+  <div id="login" class="hidden"></div>
+  <div id="details">
+    <div class="workspace">
+      <section class="panel" aria-labelledby="graphTitle">
+        <div class="panel-head"><b id="graphTitle">01 / Live topology</b><small id="graphHint"></small></div>
+        <div class="canvas"><svg id="graph" role="group" aria-label="토폴로지 (구성 요소는 Tab으로 이동, Enter로 선택)"></svg></div>
+        <div class="legend" id="legend"></div>
+      </section>
+      <aside class="panel" aria-labelledby="inspectorTitle">
+        <div class="panel-head"><b id="inspectorTitle">02 / Inspector</b><small>가상 지표</small></div>
+        <div class="side" id="detail" aria-live="polite"></div>
+      </aside>
+    </div>
+    <div class="bottom">
+      <section class="panel"><div class="panel-head"><b id="tableTitle">03 / Workloads</b><small id="tableHint"></small></div><div class="tablewrap" id="table"></div></section>
+      <section class="panel"><div class="panel-head"><b id="signalsTitle">04 / Health signals</b><small id="signalsHint"></small></div><div class="tablewrap" id="signals"></div></section>
+    </div>
+  </div>
+  <footer id="footer"></footer>
+</main>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

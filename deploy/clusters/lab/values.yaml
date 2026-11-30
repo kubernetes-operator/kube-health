@@ -1,0 +1,15 @@
+# Lab cluster = hub. Names match the resources deployed before Helm so ArgoCD adopts them in place.
+fullnameOverride: kube-health-ui
+mode: hub
+image:
+  repository: registry.local.cloud:5000/playcehealth/kube-health-ui
+  tag: "0.5.0"
+cluster:
+  id: lab
+  name: Lab cluster
+httpRoute:
+  enabled: true
+  hostnames: [health.studiobasa.com]
+  parentRefs:
+    - { group: gateway.networking.k8s.io, kind: Gateway, name: gateway, namespace: default, sectionName: http }
+    - { group: gateway.networking.k8s.io, kind: Gateway, name: gateway, namespace: default, sectionName: https }

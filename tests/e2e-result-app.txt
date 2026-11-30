@@ -1,0 +1,19 @@
+E2E (chromium 156.0.8078.4) 2026-11-27T08:38:18.472Z
+PASS  A01   Cluster 기본 화면: v0.1 배치(23 노드/27 연결/6 영역) 및 KPI
+PASS  A02   4개 메뉴 전환 · 현재 범위/Cluster 표시
+PASS  A03   Namespace web/api/kube-system 전환 및 Pod/외부 의존
+PASS  A04   Worker / Control-Plane 별 토폴로지와 독립 Health
+PASS  A05   Namespace → Node → Namespace 이동 시 cluster_id 유지
+PASS  A06   Fleet 선택 및 drill-down · Cluster별 시나리오 독립
+PASS  A07   시나리오별 KPI/연결선/Inspector/표 일관 변경
+PASS  A08   Storage 시나리오: Cluster 화면 비활성 + 안내
+PASS  A09   Ingress/Egress/CNI/DNS/Storage/Control/Internal 필터
+PASS  A10a  흐름 일시정지/재개
+PASS  A10b  prefers-reduced-motion: 기본 정지, 입자 숨김
+PASS  A10c  키보드 탐색: Tab/Enter로 구성요소 선택, 상태 텍스트
+PASS  A11   논리 관계 정적 점선 · 추정 경로 표시 · 단위/시각 명시
+PASS  A12   Unknown/Stale/미관측/0 구별
+PASS  A14   동명 Node가 다른 클러스터에 있어도 데이터 혼합 없음
+PASS  A15   1440×900 / 390×844 메뉴·상세 접근, 페이지 가로 스크롤 없음
+PASS  A16   외부 요청 0건 · 콘솔 오류 0건 (A01~A15 전체 구간)
+17/17 passed · external requests: 0 · console errors: 0
