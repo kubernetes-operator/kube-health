@@ -80,6 +80,8 @@ test('roles: viewer can read data but not admin APIs; last admin protected', asy
   const vpw = crypto.randomBytes(15).toString('base64url');
   assert.equal((await admin.req('POST', '/api/v1/admin/users', { username: 'viewer1', password: vpw, role: 'viewer' })).status, 201);
   assert.equal((await admin.req('POST', '/api/v1/admin/users', { username: 'short', password: 'abc', role: 'viewer' })).status, 400);
+  assert.equal((await admin.req('POST', '/api/v1/admin/users', { username: 'seven', password: 'x'.repeat(7), role: 'viewer' })).status, 400, '7 chars rejected');
+  assert.equal((await admin.req('POST', '/api/v1/admin/users', { username: 'eight', password: crypto.randomBytes(6).toString('base64url'), role: 'viewer' })).status, 201, '8 chars accepted');
   assert.equal((await admin.req('PATCH', '/api/v1/admin/users/admin', { role: 'viewer' })).status, 400);
   const v = new Client(hub.base);
   assert.equal((await v.req('POST', '/api/v1/auth/login', { username: 'viewer1', password: vpw })).status, 200);

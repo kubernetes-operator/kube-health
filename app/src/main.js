@@ -51,7 +51,7 @@ if (authInfo?.user) {
   $('logout-btn').addEventListener('click', async () => { await api('POST', 'auth/logout').catch(() => {}); location.hash = ''; location.reload(); });
   $('pw-btn').addEventListener('click', async () => {
     const current = prompt('현재 비밀번호'); if (!current) return;
-    const next = prompt('새 비밀번호 (12자 이상)'); if (!next) return;
+    const next = prompt('새 비밀번호 (8자 이상)'); if (!next) return;
     try { await api('POST', 'auth/password', { current, new: next }); alert('변경되었습니다. 다시 로그인하세요.'); location.reload(); } catch (e) { alert(e.message); }
   });
 }

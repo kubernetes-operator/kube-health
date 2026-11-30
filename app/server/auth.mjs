@@ -23,7 +23,7 @@ export const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex')
 export const newToken = () => crypto.randomBytes(32).toString('base64url');
 
 export function validatePassword(pw) {
-  if (typeof pw !== 'string' || pw.length < 12) return '비밀번호는 12자 이상이어야 합니다.';
+  if (typeof pw !== 'string' || pw.length < 8) return '비밀번호는 8자 이상이어야 합니다.';
   if (pw.length > 256) return '비밀번호가 너무 깁니다.';
   return null;
 }
@@ -62,7 +62,7 @@ export function createAuth({ store, sessionKey = process.env.SESSION_KEY, adminP
     /** Create the first admin from ADMIN_PASSWORD if there are no users yet. */
     async bootstrap() {
       if (store.get().users.length || !adminPassword) return false;
-      if (validatePassword(adminPassword)) throw new Error('ADMIN_PASSWORD too short (min 12)');
+      if (validatePassword(adminPassword)) throw new Error('ADMIN_PASSWORD too short (min 8)');
       const hash = await hashPassword(adminPassword);
       await store.update((s) => { if (!s.users.length) { s.users.push({ username: 'admin', role: 'admin', hash, created: new Date().toISOString(), disabled: false }); audit(s, 'system', 'bootstrap', 'admin user created from bootstrap secret'); } });
       return true;

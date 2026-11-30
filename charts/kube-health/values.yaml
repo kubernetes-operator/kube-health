@@ -29,7 +29,7 @@ hub:
   bootstrap:
     # Secret created by the operator (never by this chart):
     #   kubectl -n <ns> create secret generic kube-health-bootstrap \
-    #     --from-literal=session-key="$(openssl rand -base64 48)" --from-literal=admin-password='<12+ chars>'
+    #     --from-literal=session-key="$(openssl rand -base64 48)" --from-literal=admin-password='<8+ chars>'
     existingSecret: kube-health-bootstrap
     sessionKeyKey: session-key
     adminPasswordKey: admin-password

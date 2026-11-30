@@ -25,13 +25,13 @@ export async function renderAdmin(container, { me, live, clusters: allClusters =
     td.append(...[
       h('button', { type: 'button', text: u.role === 'admin' ? 'viewer로' : 'admin으로', onclick: () => act(() => api('PATCH', `admin/users/${encodeURIComponent(u.username)}`, { role: u.role === 'admin' ? 'viewer' : 'admin' }), '역할 변경됨') }),
       h('button', { type: 'button', text: u.disabled ? '활성화' : '비활성화', onclick: () => act(() => api('PATCH', `admin/users/${encodeURIComponent(u.username)}`, { disabled: !u.disabled }), '상태 변경됨') }),
-      h('button', { type: 'button', text: '비밀번호 재설정', onclick: () => { const pw = prompt(`${u.username}의 새 비밀번호 (12자 이상)`); if (pw) act(() => api('PATCH', `admin/users/${encodeURIComponent(u.username)}`, { password: pw }), '비밀번호가 재설정되었습니다 (기존 세션 만료)'); } }),
+      h('button', { type: 'button', text: '비밀번호 재설정', onclick: () => { const pw = prompt(`${u.username}의 새 비밀번호 (8자 이상)`); if (pw) act(() => api('PATCH', `admin/users/${encodeURIComponent(u.username)}`, { password: pw }), '비밀번호가 재설정되었습니다 (기존 세션 만료)'); } }),
       u.username === me.username ? null : h('button', { type: 'button', text: '삭제', onclick: () => { if (confirm(`${u.username} 사용자를 삭제할까요?`)) act(() => api('DELETE', `admin/users/${encodeURIComponent(u.username)}`), '삭제됨'); } }),
     ].filter(Boolean));
     td.className = 'admin-actions';
   });
   const nu = h('input', { name: 'new-username', placeholder: 'username', maxlength: 32, autocomplete: 'off' });
-  const np = h('input', { name: 'new-password', type: 'password', placeholder: '12자 이상', maxlength: 256, autocomplete: 'new-password' });
+  const np = h('input', { name: 'new-password', type: 'password', placeholder: '8자 이상', maxlength: 256, autocomplete: 'new-password' });
   const nr = h('select', { name: 'new-role' }, h('option', { value: 'viewer', text: 'viewer (조회)' }), h('option', { value: 'admin', text: 'admin (관리)' }));
   const addUser = h('form', { class: 'admin-form' }, field('사용자 이름', nu), field('비밀번호', np), field('역할', nr), h('button', { type: 'submit', text: '사용자 추가' }));
   addUser.addEventListener('submit', async (e) => { e.preventDefault(); try { await api('POST', 'admin/users', { username: nu.value.trim(), password: np.value, role: nr.value }); show(uMsg, '추가됨'); reload(); } catch (x) { show(uMsg, x.message, true); } });

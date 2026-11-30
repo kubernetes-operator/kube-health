@@ -21,7 +21,7 @@
 | Item | Implementation |
 |---|---|
 | Accounts | Built-in accounts, roles `viewer` (read-only) and `admin` (management) |
-| Passwords | scrypt hash plus per-user salt. Minimum 12 characters. Passwords are never stored in plain text |
+| Passwords | scrypt hash plus per-user salt. Minimum 8 characters. Passwords are never stored in plain text |
 | Sessions | HMAC-signed cookie. HttpOnly, SameSite=Strict, Secure, 12 hours. Changing a password or disabling an account revokes existing sessions |
 | CSRF | State-changing API calls require the `x-kh-csrf` header together with the SameSite=Strict cookie |
 | Brute force | Temporary lockout after 5 failures from the same IP (1 to 15 minutes) |
@@ -32,7 +32,7 @@
 ```bash
 kubectl -n playcehealth create secret generic kube-health-bootstrap \
   --from-literal=session-key="$(openssl rand -base64 48)" \
-  --from-literal=admin-password='<at least 12 characters>'
+  --from-literal=admin-password='<at least 8 characters>'
 kubectl -n playcehealth rollout restart deploy/kube-health-ui
 ```
 - If there are no users yet, an `admin` account is created from `admin-password`. Changing the Secret later does not alter existing accounts.
