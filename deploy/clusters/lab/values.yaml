@@ -3,7 +3,9 @@ fullnameOverride: kube-health-ui
 mode: hub
 image:
   repository: registry.local.cloud:5000/playcehealth/kube-health-ui
-  tag: "0.6.0"
+  tag: "0.7.0"
+hub:
+  replicas: 2          # HA: leader-elected collector + replicated snapshots (v0.7)
 cluster:
   id: lab
   name: Lab cluster

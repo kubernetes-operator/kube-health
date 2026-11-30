@@ -8,4 +8,28 @@ spec:
   type: {{ .Values.service.type }}
   selector: {{- include "kh.selectorLabels" . | nindent 4 }}
   ports: [{ name: http, port: {{ .Values.service.port }}, targetPort: http }]
+---
+# Headless Service for replica discovery (peer channel). Not referenced by the HTTPRoute/Ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kh.fullname" . }}-peers
+  labels: {{- include "kh.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {{- include "kh.selectorLabels" . | nindent 4 }}
+  ports: [{ name: peer, port: {{ .Values.hub.ha.peerPort }}, targetPort: peer }]
+{{- if gt (int .Values.hub.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "kh.fullname" . }}
+  labels: {{- include "kh.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "kh.selectorLabels" . | nindent 6 }}
+{{- end }}
 {{- end }}

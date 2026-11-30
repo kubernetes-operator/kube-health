@@ -25,7 +25,31 @@ hub:
   sessionTTLHours: 12
   cookieSecure: true                   # keep true behind TLS
   agentStaleSeconds: 60
+  replicas: 1                          # 2+ = HA (see "ha" below); state stays in the one state Secret
+  ha:
+    leaderElection: true               # one replica collects the local cluster (Lease <fullname>-leader); others take over in ~5-15s
+    peerPort: 8081                     # replica-to-replica channel (headless <fullname>-peers only, HMAC with the session key)
+    stateRefreshSeconds: 5             # how quickly a replica sees changes written through another replica
+    clusterDomain: cluster.local
   trustProxyHeaders: true             # use CF-Connecting-IP / X-Forwarded-For for login rate limiting (set false if not behind a proxy)
+  localLogin: true                     # built-in accounts; keep true as break-glass even with SSO
+  oidc:
+    enabled: false                     # SSO (OIDC Authorization Code + PKCE)
+    issuerUrl: ""                      # e.g. https://keycloak.example.com/realms/ops
+    clientId: kube-health
+    # Confidential clients: Secret created by the operator (never by this chart):
+    #   kubectl -n <ns> create secret generic kube-health-oidc --from-literal=client-secret='<from the IdP>'
+    # Leave existingSecret "" for a public client (PKCE only).
+    existingSecret: ""
+    clientSecretKey: client-secret
+    redirectUrl: ""                    # default: https://<first httpRoute/ingress host>/api/v1/auth/oidc/callback
+    scopes: openid profile email
+    usernameClaim: email
+    groupsClaim: groups
+    adminGroups: []                    # IdP groups → admin
+    viewerGroups: []                   # IdP groups → viewer
+    allowedDomains: []                 # verified e-mail domains → viewer (empty = nobody without a group/account)
+    label: SSO                         # button text: "<label>로 로그인"
   bootstrap:
     # Secret created by the operator (never by this chart):
     #   kubectl -n <ns> create secret generic kube-health-bootstrap \
@@ -82,4 +106,5 @@ podLabels: {}
 nodeSelector: {}
 tolerations: []
 affinity: {}
+topologySpreadConstraints: []   # hub with replicas>1 defaults to spreading across nodes (ScheduleAnyway)
 extraEnv: []

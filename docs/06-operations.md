@@ -1,4 +1,4 @@
-# 06. Operations: login, multi-cluster, Helm, ArgoCD (v0.5)
+# 06. Operations: login, SSO, HA, multi-cluster, Helm, ArgoCD (v0.7)
 
 ## 1. Structure
 ```
@@ -24,7 +24,8 @@
 | Passwords | scrypt hash plus per-user salt. Minimum 8 characters. Passwords are never stored in plain text |
 | Sessions | HMAC-signed cookie. HttpOnly, SameSite=Strict, Secure, 12 hours. Changing a password or disabling an account revokes existing sessions |
 | CSRF | State-changing API calls require the `x-kh-csrf` header together with the SameSite=Strict cookie |
-| Brute force | Temporary lockout after 5 failures from the same IP (1 to 15 minutes) |
+| Brute force | Temporary lockout after 5 failures per IP and per user name (1 to 15 minutes), shared across hub replicas |
+| SSO | Optional OIDC login (section 9). Built-in accounts stay available as break-glass unless `hub.localLogin=false` |
 | Audit | Login, failed login, user/cluster/settings changes (latest 300 entries) |
 | Storage | One Secret `kube-health-state` in the app namespace. The app has update rights on that one Secret only. The chart does not template it, so it never drifts from GitOps |
 
@@ -83,7 +84,7 @@ helm upgrade --install kube-health charts/kube-health -n playcehealth --create-n
   2. Create `deploy/clusters/<name>/cluster.json` and `values.yaml` (see `deploy/examples/agent-values.yaml`).
   3. Create the agent token Secret in the target cluster.
   4. Commit and push.
-- The repository is private, so ArgoCD needs repository credentials. **The operator registers these**, for example under Settings → Repositories, or with `argocd repo add https://github.com/kubernetes-operator/kube-health.git --username <user> --password <read-only token>`. A read-only token (fine-grained PAT, contents:read) or a deploy key is recommended.
+- The repository is public, so ArgoCD needs no repository credentials. If it is made private again, the operator registers read-only credentials (Settings → Repositories, or `argocd repo add … --username <user> --password <read-only token>`).
 
 ## 6. Security notes
 - Public exposure: the hub now requires a login. Adding Cloudflare Access / an IP allow list as well is still recommended.
@@ -92,9 +93,8 @@ helm upgrade --install kube-health charts/kube-health -n playcehealth --create-n
 - The hub's state Role covers create on Secrets in its own namespace plus get/update limited to the state Secret only.
 
 ## 7. Limits (not implemented)
-- Hub replicas = 1. Sessions and the flow window live in memory, so HA is not supported.
-- OIDC/SSO is not implemented. The account model already separates roles, so it can be added later.
-- Long-term history and replay are not supported. Only the latest snapshot is kept.
+- Long-term history and trend graphs are not supported. Only the latest snapshot is kept (under consideration).
+- Login lockout counters are shared between replicas best-effort (peer broadcast); a replica that restarts forgets them.
 - The cluster selector refreshes on reload. New agents appear in the selector after a reload.
 
 ## 8. Service Overview (user-defined services)
@@ -115,3 +115,57 @@ helm upgrade --install kube-health charts/kube-health -n playcehealth --create-n
   - Warning shows as an irregular rhythm with an amber section. Critical shows as a red flattened section. Unknown shows as a grey dotted line.
   - Pausing or prefers-reduced-motion stops all motion; the state text remains.
 - History is not stored. The waveform shows the current state and does not represent a trend over time.
+
+## 9. High availability (hub, v0.7)
+Enable with `hub.replicas: 2` (the lab hub runs 2). Agents always run as 1 replica.
+
+| Concern | How it works |
+|---|---|
+| Sessions | Stateless HMAC cookies signed with the shared `session-key` → any replica accepts them |
+| State (users, clusters, services, settings, audit) | Still the one Secret `kube-health-state`. Every write is compare-and-swap on `resourceVersion`; on conflict the latest state is reloaded and the change re-applied. Each replica re-reads it every `hub.ha.stateRefreshSeconds` (5s), so changes and revocations (disable, password reset) reach all replicas within that time |
+| Local collection | One replica is elected leader via Lease `<fullname>-leader` (15s lease, 5s renew, own-clock expiry). Only the leader queries the Kubernetes API / Prometheus; every replica keeps a Hubble stream open so a new leader already has a warm 60s flow window |
+| Snapshots | The leader's snapshot and every agent push (which lands on whichever replica the Service picks) are replicated to the other replicas over the peer channel. A starting replica pulls the current snapshots from its peers |
+| Peer channel | Port `hub.ha.peerPort` (8081), exposed only by the headless Service `<fullname>-peers` (not by the HTTPRoute/Ingress). Every request carries an HMAC derived from the session key, bound to method, path, time (±60s) and body hash |
+| Updates / disruption | RollingUpdate (`maxUnavailable: 0`), PodDisruptionBudget `maxUnavailable: 1`, topology spread across nodes (ScheduleAnyway). On SIGTERM the leader releases the Lease so the other replica takes over within one renew tick (~5s); after a crash it takes up to ~15s |
+| RBAC added | Role `<fullname>-leader`: create leases; get/update only the `<fullname>-leader` Lease, in the app namespace |
+
+Checking: Admin → System shows which replica answered, whether it is the leader and who holds the lease, where its local snapshot came from, peer health, and state sync (last re-read, writes, conflict retries).
+```bash
+kubectl -n playcehealth get lease kube-health-ui-leader -o jsonpath='{.spec.holderIdentity}{"\n"}'
+kubectl -n playcehealth get pods -l app.kubernetes.io/name=kube-health-ui -o wide
+```
+
+## 10. SSO (OIDC) — prepared, off by default
+Authorization Code flow with PKCE (S256), `state` and `nonce`. ID tokens are verified against the IdP's JWKS (RS/PS/ES 256–512; `none`/HMAC rejected), with `iss`, `aud`/`azp`, `exp`/`iat` (60s skew) and `nonce` checks. Works on any replica (flow state is a sealed 10-minute cookie). Verified with a fake OIDC provider in the integration tests; not yet tried against a real IdP. Any provider with OIDC discovery should work.
+
+**Access policy (deny by default).** Many IdPs let anyone sign in, so an account is admitted only by one of:
+1. a group in `adminGroups` → admin, or in `viewerGroups` → viewer (re-applied on every login);
+2. an SSO account already provisioned and enabled → its stored role (admins can change it in Admin → Users);
+3. a verified e-mail in `allowedDomains` → new viewer.
+
+Refused logins are audited (`login.sso.denied`). An SSO name that collides with a local account is refused. SSO accounts have no password (reset and change are hidden/refused); disabling one in Admin → Users blocks it.
+
+**Setup.**
+1. In the IdP, create a client (confidential recommended) with redirect URI `https://health.studiobasa.com/api/v1/auth/oidc/callback`, scopes `openid profile email`, and a `groups` claim in the ID token (Keycloak: "Group Membership" mapper, full path off).
+2. The operator stores the client secret (skip for a public client):
+   ```bash
+   kubectl -n playcehealth create secret generic kube-health-oidc --from-literal=client-secret='<from the IdP>'
+   ```
+3. Values (e.g. in `deploy/clusters/lab/values.yaml`), then commit → ArgoCD:
+   ```yaml
+   hub:
+     oidc:
+       enabled: true
+       issuerUrl: https://<idp>/realms/<realm>
+       clientId: kube-health
+       existingSecret: kube-health-oidc
+       adminGroups: [<admin group>]
+       viewerGroups: [<viewer group>]
+       # allowedDomains: [example.com]
+       label: SSO
+   ```
+   `redirectUrl` defaults to the first HTTPRoute/Ingress host. `localLogin: false` (SSO only) is allowed only with `adminGroups` set.
+4. The login page then shows "SSO로 로그인" above the local form.
+
+The hub must reach the IdP over HTTPS with a publicly trusted certificate. A private CA is not supported by the chart yet (it would need a CA volume plus `NODE_EXTRA_CA_CERTS`).
+

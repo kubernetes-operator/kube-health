@@ -16,7 +16,7 @@ export async function renderAdmin(container, { me, live, clusters: allClusters =
   // ---- users
   const uMsg = msg();
   const uTable = h('div', { class: 'tablewrap' });
-  renderTable(uTable, { cols: ['사용자', '역할', '상태', '마지막 로그인', ''], rows: users.map((u) => ({ cells: [{ text: u.username }, { text: u.role }, { text: u.disabled ? '비활성' : '활성', cls: u.disabled ? 'status-unknown' : '' }, { text: u.lastLogin ? u.lastLogin.replace('T', ' ').slice(0, 19) : '-' }, { text: '' }] })) });
+  renderTable(uTable, { cols: ['사용자', '방식', '역할', '상태', '마지막 로그인', ''], rows: users.map((u) => ({ cells: [{ text: u.username }, { text: u.source === 'sso' ? 'SSO' : '로컬' }, { text: u.role }, { text: u.disabled ? '비활성' : '활성', cls: u.disabled ? 'status-unknown' : '' }, { text: u.lastLogin ? u.lastLogin.replace('T', ' ').slice(0, 19) : '-' }, { text: '' }] })) });
   // action buttons (appended into the last cell of each row)
   uTable.querySelectorAll('tbody tr').forEach((tr, i) => {
     const u = users[i];
@@ -25,7 +25,7 @@ export async function renderAdmin(container, { me, live, clusters: allClusters =
     td.append(...[
       h('button', { type: 'button', text: u.role === 'admin' ? 'viewer로' : 'admin으로', onclick: () => act(() => api('PATCH', `admin/users/${encodeURIComponent(u.username)}`, { role: u.role === 'admin' ? 'viewer' : 'admin' }), '역할 변경됨') }),
       h('button', { type: 'button', text: u.disabled ? '활성화' : '비활성화', onclick: () => act(() => api('PATCH', `admin/users/${encodeURIComponent(u.username)}`, { disabled: !u.disabled }), '상태 변경됨') }),
-      h('button', { type: 'button', text: '비밀번호 재설정', onclick: () => { const pw = prompt(`${u.username}의 새 비밀번호 (8자 이상)`); if (pw) act(() => api('PATCH', `admin/users/${encodeURIComponent(u.username)}`, { password: pw }), '비밀번호가 재설정되었습니다 (기존 세션 만료)'); } }),
+      u.source === 'sso' ? null : h('button', { type: 'button', text: '비밀번호 재설정', onclick: () => { const pw = prompt(`${u.username}의 새 비밀번호 (8자 이상)`); if (pw) act(() => api('PATCH', `admin/users/${encodeURIComponent(u.username)}`, { password: pw }), '비밀번호가 재설정되었습니다 (기존 세션 만료)'); } }),
       u.username === me.username ? null : h('button', { type: 'button', text: '삭제', onclick: () => { if (confirm(`${u.username} 사용자를 삭제할까요?`)) act(() => api('DELETE', `admin/users/${encodeURIComponent(u.username)}`), '삭제됨'); } }),
     ].filter(Boolean));
     td.className = 'admin-actions';
@@ -116,6 +116,7 @@ export async function renderAdmin(container, { me, live, clusters: allClusters =
     ['상태 저장소', system.store], ['세션 키', system.auth.sessionKey ? '설정됨' : '없음 (로그인 불가)'], ['마지막 로컬 수집', system.lastCollect ?? 'N/A'],
     ...Object.entries(system.sources || {}).map(([k, v]) => [`소스: ${k}`, `${v.ok ? 'OK' : 'FAIL'} · ${v.detail}`]),
     ['Hubble 스트림', system.hubble ? `${system.hubble.connected ? 'connected' : 'disconnected'} · 수신 ${system.hubble.received}` : '사용 안 함'],
+    ...haRows(system.ha),
   ];
 
   container.replaceChildren(
@@ -128,4 +129,18 @@ export async function renderAdmin(container, { me, live, clusters: allClusters =
     panel('서비스', '사용자가 이름을 정한 네임스페이스 묶음 · (클러스터, 네임스페이스) 단위', svTable, svForm, svMsg),
     panel('감사 로그', '최근 200건 (로그인, 사용자/클러스터/설정 변경)', (() => { const t = h('div', { class: 'tablewrap' }); renderTable(t, { cols: ['시각', '사용자', '동작', '내용'], rows: audit.map((a) => ({ cells: [{ text: a.at.replace('T', ' ').slice(0, 19) }, { text: a.actor }, { text: a.action, cls: a.action === 'login.failed' ? 'status-warn' : '' }, { text: a.detail }] })) }); return t; })()),
   );
+}
+
+/** HA rows for the system panel (this page is served by whichever replica the request reached). */
+export function haRows(ha) {
+  if (!ha) return [];
+  const le = ha.leaderElection || {};
+  const peers = ha.peers?.peers || [];
+  return [
+    ['응답한 레플리카', ha.pod],
+    ['리더 선출', le.enabled ? `${le.leader ? '이 레플리카가 리더(수집 담당)' : '팔로워'} · 현재 리더 ${le.holder ?? '없음'}${le.lastError ? ' · 오류 ' + le.lastError : ''}` : '사용 안 함 (단일 레플리카)'],
+    ['로컬 스냅샷 출처', ha.localFrom ?? 'N/A'],
+    ['피어', ha.peers?.enabled ? (peers.length ? peers.map((p) => `${p.peer} ${p.ok === null ? '미확인' : p.ok ? 'OK' : 'FAIL'}`).join(', ') : '없음 (단일 레플리카)') : '사용 안 함'],
+    ['상태 동기화', ha.storeSync ? `마지막 재조회 ${ha.storeSync.lastRefresh?.replace('T', ' ').slice(0, 19) ?? 'N/A'} · 쓰기 ${ha.storeSync.writes} · 충돌 재시도 ${ha.storeSync.conflicts}` : 'N/A'],
+  ];
 }

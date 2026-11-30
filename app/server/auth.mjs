@@ -31,7 +31,7 @@ export function validateUsername(u) {
   return typeof u === 'string' && /^[a-z0-9][a-z0-9._-]{1,31}$/.test(u) ? null : '사용자 이름은 영소문자/숫자/._- 2~32자입니다.';
 }
 
-export function createAuth({ store, sessionKey = process.env.SESSION_KEY, adminPassword = process.env.ADMIN_PASSWORD, secureCookie = process.env.COOKIE_SECURE !== 'false' }) {
+export function createAuth({ store, sessionKey = process.env.SESSION_KEY, adminPassword = process.env.ADMIN_PASSWORD, secureCookie = process.env.COOKIE_SECURE !== 'false', onAttempts = () => {}, localLogin = process.env.LOCAL_LOGIN !== 'false' }) {
   const key = sessionKey && sessionKey.length >= 32 ? Buffer.from(sessionKey) : null;
   const attempts = new Map(); // ip -> {n, until}
 
@@ -48,6 +48,11 @@ export function createAuth({ store, sessionKey = process.env.SESSION_KEY, adminP
     try { const p = JSON.parse(Buffer.from(body, 'base64url').toString()); return p.exp > Date.now() / 1000 ? p : null; } catch { return null; }
   };
 
+  function issueCookie(username) {
+    const now = Math.floor(Date.now() / 1000);
+    return `${COOKIE}=${sign({ sub: username, iat: now, exp: now + TTL })}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${TTL}${secureCookie ? '; Secure' : ''}`;
+  }
+
   function audit(state, actor, action, detail = '') {
     state.audit.unshift({ at: new Date().toISOString(), actor, action, detail });
     state.audit.length = Math.min(state.audit.length, 300);
@@ -57,7 +62,7 @@ export function createAuth({ store, sessionKey = process.env.SESSION_KEY, adminP
     ready: () => !!key,
     status() {
       const st = store.get();
-      return { sessionKey: !!key, users: st.users.length, bootstrapPending: !st.users.length, store: store.backend };
+      return { sessionKey: !!key, users: st.users.length, bootstrapPending: !st.users.length, store: store.backend, localLogin };
     },
     /** Create the first admin from ADMIN_PASSWORD if there are no users yet. */
     async bootstrap() {
@@ -73,7 +78,7 @@ export function createAuth({ store, sessionKey = process.env.SESSION_KEY, adminP
       if (!p) return null;
       const u = store.get().users.find((x) => x.username === p.sub && !x.disabled);
       if (!u || (u.pwChanged && p.iat < u.pwChanged)) return null; // password change revokes older sessions
-      return { username: u.username, role: u.role };
+      return { username: u.username, role: u.role, source: u.source === 'oidc' ? 'sso' : 'local' };
     },
     async login(req, username, password) {
       // client IP: forwarded headers only when explicitly trusted (behind Cloudflare/Gateway), else the socket peer
@@ -82,20 +87,37 @@ export function createAuth({ store, sessionKey = process.env.SESSION_KEY, adminP
       // per-user lockout cannot be bypassed by rotating IPs/headers
       if (keys.some((k) => (attempts.get(k)?.until ?? 0) > Date.now())) return { error: '로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요.', status: 429 };
       if (!key) return { error: '서버에 세션 키(SESSION_KEY)가 설정되지 않았습니다. 관리자에게 부트스트랩 Secret 설정을 요청하세요.', status: 503 };
-      const u = store.get().users.find((x) => x.username === String(username || '') && !x.disabled);
+      if (!localLogin) return { error: '이 서버는 SSO 로그인만 허용합니다.', status: 403 };
+      const u = store.get().users.find((x) => x.username === String(username || '') && !x.disabled && x.source !== 'oidc'); // SSO accounts have no password
       const ok = u ? await verifyPassword(String(password || ''), u.hash) : (await hashPassword('dummy-timing-equalizer'), false);
       if (!ok) {
         for (const k of keys) { const a = attempts.get(k) || { n: 0, until: 0 }; a.n++; if (a.n >= 5) a.until = Date.now() + 60_000 * Math.min(15, a.n - 4); attempts.set(k, a); }
         if (attempts.size > 10000) attempts.clear(); // bound memory
+        onAttempts(keys.map((k) => ({ k, ...attempts.get(k) }))); // HA: share counters with the other replicas
         await store.update((s) => audit(s, String(username || '?').slice(0, 32), 'login.failed'));
         return { error: '사용자 이름 또는 비밀번호가 올바르지 않습니다.', status: 401 };
       }
       for (const k of keys) attempts.delete(k);
-      const now = Math.floor(Date.now() / 1000);
-      const cookie = `${COOKIE}=${sign({ sub: u.username, iat: now, exp: now + TTL })}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${TTL}${secureCookie ? '; Secure' : ''}`;
-      await store.update((s) => { const x = s.users.find((y) => y.username === u.username); x.lastLogin = new Date().toISOString(); audit(s, u.username, 'login'); });
-      return { cookie, user: { username: u.username, role: u.role } };
+      onAttempts(keys.map((k) => ({ k, n: 0, until: 0 })));
+      await store.update((s) => { const x = s.users.find((y) => y.username === u.username); if (x) x.lastLogin = new Date().toISOString(); audit(s, u.username, 'login'); });
+      return { cookie: issueCookie(u.username), user: { username: u.username, role: u.role, source: 'local' } };
     },
+    /** Merge failure counters received from another replica (higher count / later lockout wins; n=0 clears). */
+    mergeAttempts(list) {
+      for (const x of Array.isArray(list) ? list.slice(0, 10) : []) {
+        if (typeof x?.k !== 'string' || x.k.length > 80) continue;
+        if (!x.n) { attempts.delete(x.k); continue; }
+        const a = attempts.get(x.k) || { n: 0, until: 0 };
+        attempts.set(x.k, { n: Math.max(a.n, Number(x.n) || 0), until: Math.max(a.until, Number(x.until) || 0) });
+      }
+      if (attempts.size > 10000) attempts.clear();
+    },
+    issueCookie,
+    /** Signed short-lived values for other flows (e.g. OIDC state); same key as sessions. */
+    seal: (payload) => (key ? sign(payload) : null),
+    unseal: (token) => unsign(token),
+    secureCookie,
+    localLogin,
     logoutCookie: () => `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secureCookie ? '; Secure' : ''}`,
     audit,
   };

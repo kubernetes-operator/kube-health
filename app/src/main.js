@@ -49,6 +49,7 @@ if (authInfo?.user) {
   $('user-name').textContent = `${me.username} (${me.role})`;
   if (me.role === 'admin') $('nav-admin').classList.remove('hidden');
   $('logout-btn').addEventListener('click', async () => { await api('POST', 'auth/logout').catch(() => {}); location.hash = ''; location.reload(); });
+  if (me.source === 'sso') $('pw-btn').classList.add('hidden'); // password is managed by the IdP
   $('pw-btn').addEventListener('click', async () => {
     const current = prompt('현재 비밀번호'); if (!current) return;
     const next = prompt('새 비밀번호 (8자 이상)'); if (!next) return;

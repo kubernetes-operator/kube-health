@@ -12,6 +12,12 @@ import { createHubbleStream } from './hubble-stream.mjs';
 import { collect } from './collector.mjs';
 import { createStore } from './store.mjs';
 import { createAuth, hashPassword, validatePassword, validateUsername, sha256, newToken, verifyPassword } from './auth.mjs';
+import { inClusterApi } from './kube.mjs';
+import { createLeaderElector, soloLeader } from './lease.mjs';
+import { createPeers } from './peers.mjs';
+import { createOidc, oidcConfigFromEnv, resolveAccess } from './oidc.mjs';
+import os from 'node:os';
+import crypto from 'node:crypto';
 
 const MODE = process.env.MODE || 'hub';
 const ROOT = path.resolve(process.env.STATIC_ROOT || path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
@@ -29,9 +35,11 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 const hubble = LOCAL_COLLECT && HUBBLE ? createHubbleStream(HUBBLE, { windowSec: 60 }).start() : null;
 const get = k8sClient();
 const query = promClient();
-let local = null; // { snap, at }
+let local = null; // { snap, at, via? }  via = peer that replicated it (HA follower)
 let lastError = null;
+let shouldCollect = () => true; // HA: only the elected leader collects; followers receive its snapshot
 async function collectLoop(onSnapshot) {
+  if (!shouldCollect()) { setTimeout(() => collectLoop(onSnapshot), INTERVAL); return; }
   try {
     const snap = await collect({ get, query, hubble, clusterId: CLUSTER_ID, clusterName: CLUSTER_NAME });
     local = { snap, at: Date.now() };
@@ -79,12 +87,48 @@ if (MODE === 'agent') {
 // ---------------------------------------------------------------- HUB MODE
 function startHub() {
   const store = createStore();
-  const auth = createAuth({ store });
-  const agents = new Map(); // cluster_id -> { snap, json, at }
+  const agents = new Map(); // cluster_id -> { snap, at }
   const cache = new Map(); // key -> { stamp, json, gz }
+  const STARTED = Date.now();
 
-  store.load().then(() => auth.bootstrap()).then((created) => log(`[store] ${store.backend} users=${store.get().users.length}${created ? ' (bootstrap admin created)' : ''} session-key=${auth.ready() ? 'set' : 'MISSING'}`)).catch((e) => log('[store] load failed', e.message));
-  if (LOCAL_COLLECT) setTimeout(() => collectLoop(), hubble ? 3000 : 0);
+  // ---- HA: replicas share state through the Secret (CAS), elect one collector, and replicate snapshots
+  const POD = process.env.POD_NAME || os.hostname();
+  const peers = createPeers({
+    sessionKey: process.env.SESSION_KEY, port: Number(process.env.PEER_PORT || 8081), selfIp: process.env.POD_IP,
+    peerDns: process.env.PEER_DNS || '', staticPeers: (process.env.PEERS || '').split(',').map((x) => x.trim()).filter(Boolean), log,
+  });
+  const kube = process.env.LEADER_ELECTION === 'true' ? inClusterApi() : null;
+  const elector = kube ? createLeaderElector({ api: kube.api, ns: kube.ns, name: process.env.LEASE_NAME || 'kube-health-leader', identity: POD, log,
+    onChange: (lead) => { if (lead && LOCAL_COLLECT) log('[leader] this replica now collects the local cluster'); } }) : soloLeader();
+  shouldCollect = () => elector.isLeader();
+  const auth = createAuth({ store, onAttempts: (list) => peers.broadcast('/peer/v1/attempts', list) });
+  const oidcCfg = oidcConfigFromEnv();
+  if (oidcCfg && !oidcCfg.redirectUrl) log('[oidc] disabled: OIDC_REDIRECT_URL is required');
+  const oidc = oidcCfg?.redirectUrl ? createOidc(oidcCfg, { log }) : null;
+  if (oidc) log(`[oidc] enabled issuer=${oidcCfg.issuer} client=${oidcCfg.clientId} confidential=${!!oidcCfg.clientSecret} localLogin=${auth.localLogin}`);
+
+  const accept = (map, cid, item) => { const cur = map.get(cid); if (!cur || item.at > cur.at) { map.set(cid, item); return true; } return false; };
+  peers.on('POST', '/peer/v1/snapshot', (m) => {
+    if (!m?.snap?.cluster || typeof m.at !== 'number') return { ok: false };
+    if (m.kind === 'local' && m.snap.cluster.cluster_id === CLUSTER_ID) { if (!local || m.at > local.at) local = { snap: m.snap, at: m.at, via: m.from }; }
+    else if (m.kind === 'agent' && store.get().clusters.some((c) => c.cluster_id === m.snap.cluster.cluster_id)) accept(agents, m.snap.cluster.cluster_id, { snap: m.snap, at: m.at });
+    return { ok: true };
+  });
+  peers.on('GET', '/peer/v1/snapshots', () => ({ local: local && { snap: local.snap, at: local.at }, agents: [...agents.values()] }));
+  peers.on('POST', '/peer/v1/attempts', (list) => { auth.mergeAttempts(list); return { ok: true }; });
+  const replicate = (kind, snap, at) => peers.broadcast('/peer/v1/snapshot', { kind, snap, at, from: POD });
+  async function syncFromPeers() {
+    for (const r of await peers.gather('/peer/v1/snapshots')) {
+      if (r?.local?.snap?.cluster?.cluster_id === CLUSTER_ID && (!local || r.local.at > local.at)) local = { ...r.local, via: 'startup-sync' };
+      for (const a of r?.agents || []) if (a?.snap?.cluster) accept(agents, a.snap.cluster.cluster_id, a);
+    }
+  }
+
+  store.load().then(() => { store.watch(); return auth.bootstrap(); }).then((created) => log(`[store] ${store.backend} users=${store.get().users.length}${created ? ' (bootstrap admin created)' : ''} session-key=${auth.ready() ? 'set' : 'MISSING'}`)).catch((e) => log('[store] load failed', e.message));
+  peers.listen();
+  elector.start();
+  if (peers.enabled()) setTimeout(() => syncFromPeers().catch((e) => log('[peers] sync', e.message)), 1500);
+  if (LOCAL_COLLECT) setTimeout(() => collectLoop((snap) => { replicate('local', snap, local.at); }), hubble ? 3000 : 0);
 
   const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
   const SEC = {
@@ -132,7 +176,55 @@ function startHub() {
   const on = (method, pattern, role, fn) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), role, fn });
 
   // ---- auth
-  on('GET', '/api/v1/auth/me', null, (req, res, { user }) => json(res, 200, { user, auth: auth.status(), mode: MODE, version: VERSION }));
+  on('GET', '/api/v1/auth/me', null, (req, res, { user }) => json(res, 200, { user, auth: { ...auth.status(), oidc: oidc?.publicInfo() ?? { enabled: false } }, mode: MODE, version: VERSION }));
+
+  // ---- OIDC / SSO (Authorization Code + PKCE). Flow state lives in a sealed, short-lived cookie → works on any replica.
+  const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const OIDC_COOKIE = 'kh_oidc';
+  const oidcCookie = (v, maxAge) => `${OIDC_COOKIE}=${v}; Path=/api/v1/auth/oidc; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${auth.secureCookie ? '; Secure' : ''}`;
+  // Same-origin hop: a Strict session cookie is not sent on the cross-site redirect chain from the IdP,
+  // so the callback answers with a tiny page that navigates to the app itself (no script; CSP stays strict).
+  const page = (res, code, title, text, to, cookies = []) => {
+    res.writeHead(code, { ...SEC, 'content-type': 'text/html; charset=utf-8', 'set-cookie': cookies });
+    res.end(`<!doctype html><meta charset="utf-8">${to ? `<meta http-equiv="refresh" content="0;url=${esc(to)}">` : ''}<title>${esc(title)}</title><body><h3>${esc(title)}</h3><p>${esc(text)}</p><p><a href="${esc(to || '/')}">계속</a></p>`);
+  };
+  on('GET', '/api/v1/auth/oidc/start', null, async (req, res, { url }) => {
+    if (!oidc) return json(res, 404, { error: 'SSO가 설정되지 않았습니다.' });
+    if (!auth.ready()) return json(res, 503, { error: 'SESSION_KEY missing' });
+    const nx = url.searchParams.get('next') || '';
+    const next = /^#\/[\w\-./%]*$/.test(nx) ? nx : ''; // only in-app hash routes (no open redirect)
+    const { url: to, flow } = await oidc.start({ redirectUri: oidcCfg.redirectUrl, next });
+    res.writeHead(302, { ...SEC, location: to, 'set-cookie': oidcCookie(auth.seal(flow), 600) });
+    res.end();
+  });
+  on('GET', '/api/v1/auth/oidc/callback', null, async (req, res, { url }) => {
+    if (!oidc) return json(res, 404, { error: 'SSO가 설정되지 않았습니다.' });
+    const clear = oidcCookie('', 0);
+    const raw = (req.headers.cookie || '').split(/;\s*/).find((c) => c.startsWith(OIDC_COOKIE + '='));
+    const flow = auth.unseal(raw?.slice(OIDC_COOKIE.length + 1));
+    const st = url.searchParams.get('state') || '';
+    if (url.searchParams.get('error')) return page(res, 400, 'SSO 로그인 실패', `IdP 응답: ${url.searchParams.get('error')} ${url.searchParams.get('error_description') || ''}`.slice(0, 300), '/', [clear]);
+    if (!flow || st.length !== flow.state.length || !crypto.timingSafeEqual(Buffer.from(st), Buffer.from(flow.state))) return page(res, 400, 'SSO 로그인 실패', '로그인 요청이 만료되었거나 올바르지 않습니다. 다시 시도하세요.', '/', [clear]);
+    let claims;
+    try { claims = await oidc.finish({ code: url.searchParams.get('code') || '', redirectUri: oidcCfg.redirectUrl, flow }); } catch (e) {
+      log('[oidc] callback failed', e.message);
+      return page(res, 502, 'SSO 로그인 실패', 'IdP 토큰 검증에 실패했습니다. 관리자에게 서버 로그 확인을 요청하세요.', '/', [clear]);
+    }
+    let out;
+    try {
+      out = await store.update((s) => {
+        const r = resolveAccess(oidcCfg, claims, s.users); // re-evaluated on the latest state (CAS)
+        if (r.error) { auth.audit(s, String(claims.email || claims.sub || '?').slice(0, 64), 'login.sso.denied', r.error.slice(0, 120)); return r; }
+        let u = s.users.find((x) => x.username === r.username);
+        if (!u) { u = { username: r.username, role: r.role, source: 'oidc', created: new Date().toISOString(), disabled: false }; s.users.push(u); }
+        u.role = r.role; u.oidcSub = String(claims.sub || ''); u.lastLogin = new Date().toISOString();
+        auth.audit(s, r.username, 'login.sso', `${r.created ? 'provisioned ' : ''}role=${r.role}`);
+        return r;
+      });
+    } catch (e) { log('[oidc] store', e.message); return page(res, 500, 'SSO 로그인 실패', '상태 저장 중 오류가 발생했습니다.', '/', [clear]); }
+    if (out.error) return page(res, 403, '접근 권한 없음', out.error, '/', [clear]);
+    page(res, 200, '로그인되었습니다', '이동 중…', '/' + (flow.next || ''), [clear, auth.issueCookie(out.username)]);
+  });
   on('POST', '/api/v1/auth/login', null, async (req, res) => {
     const b = await readJson(req);
     const r = await auth.login(req, b.username, b.password);
@@ -171,12 +263,14 @@ function startHub() {
     if (!snap?.cluster || !snap.entities || !snap.edges) return json(res, 400, { error: 'not a snapshot' });
     if (snap.cluster.cluster_id !== c.cluster_id) return json(res, 409, { error: `cluster_id mismatch: token is for ${c.cluster_id}` });
     snap.cluster.name = c.name; // registry is the source of truth for display name
-    agents.set(c.cluster_id, { snap, at: Date.now() });
+    const at = Date.now();
+    agents.set(c.cluster_id, { snap, at });
+    replicate('agent', snap, at); // other replicas serve it too (agent push lands on any one replica)
     json(res, 202, { ok: true });
   });
 
   // ---- admin
-  const pubUser = (u) => ({ username: u.username, role: u.role, disabled: !!u.disabled, created: u.created, lastLogin: u.lastLogin ?? null });
+  const pubUser = (u) => ({ username: u.username, role: u.role, source: u.source === 'oidc' ? 'sso' : 'local', disabled: !!u.disabled, created: u.created, lastLogin: u.lastLogin ?? null });
   on('GET', '/api/v1/admin/users', 'admin', (req, res) => json(res, 200, store.get().users.map(pubUser)));
   on('POST', '/api/v1/admin/users', 'admin', async (req, res, { user }) => {
     const b = await readJson(req);
@@ -184,7 +278,7 @@ function startHub() {
     if (e) return json(res, 400, { error: e });
     if (store.get().users.some((u) => u.username === b.username)) return json(res, 409, { error: '이미 존재하는 사용자입니다.' });
     const hash = await hashPassword(b.password);
-    await store.update((s) => { s.users.push({ username: b.username, role: b.role, hash, created: new Date().toISOString(), disabled: false }); auth.audit(s, user.username, 'user.create', `${b.username} (${b.role})`); });
+    await store.update((s) => { if (s.users.some((u) => u.username === b.username)) throw Object.assign(new Error('이미 존재하는 사용자입니다.'), { status: 409 }); s.users.push({ username: b.username, role: b.role, hash, created: new Date().toISOString(), disabled: false }); auth.audit(s, user.username, 'user.create', `${b.username} (${b.role})`); });
     json(res, 201, { ok: true });
   });
   on('PATCH', '/api/v1/admin/users/:name', 'admin', async (req, res, { user, params }) => {
@@ -195,10 +289,12 @@ function startHub() {
     const admins = st.users.filter((u) => u.role === 'admin' && !u.disabled);
     if ((b.role === 'viewer' || b.disabled === true) && target.role === 'admin' && admins.length <= 1) return json(res, 400, { error: '마지막 관리자는 강등/비활성화할 수 없습니다.' });
     if (b.role && !['viewer', 'admin'].includes(b.role)) return json(res, 400, { error: 'invalid role' });
+    if (b.password !== undefined && target.source === 'oidc') return json(res, 400, { error: 'SSO 계정은 비밀번호가 없습니다 (IdP에서 관리).' });
     if (b.password !== undefined) { const e = validatePassword(b.password); if (e) return json(res, 400, { error: e }); }
     const hash = b.password !== undefined ? await hashPassword(b.password) : null;
     await store.update((s) => {
       const x = s.users.find((u) => u.username === params.name);
+      if (!x) throw Object.assign(new Error('not found'), { status: 404 });
       const changes = [];
       if (b.role) { x.role = b.role; changes.push('role=' + b.role); }
       if (typeof b.disabled === 'boolean') { x.disabled = b.disabled; changes.push('disabled=' + b.disabled); }
@@ -226,13 +322,13 @@ function startHub() {
     if (b.cluster_id === CLUSTER_ID || store.get().clusters.some((c) => c.cluster_id === b.cluster_id)) return json(res, 409, { error: '이미 존재하는 cluster_id' });
     const name = String(b.name || b.cluster_id).slice(0, 60);
     const token = newToken();
-    await store.update((s) => { s.clusters.push({ cluster_id: b.cluster_id, name, tokenHash: sha256(token), created: new Date().toISOString(), tokenIssued: new Date().toISOString() }); auth.audit(s, user.username, 'cluster.register', b.cluster_id); });
+    await store.update((s) => { if (s.clusters.some((c) => c.cluster_id === b.cluster_id)) throw Object.assign(new Error('이미 존재하는 cluster_id'), { status: 409 }); s.clusters.push({ cluster_id: b.cluster_id, name, tokenHash: sha256(token), created: new Date().toISOString(), tokenIssued: new Date().toISOString() }); auth.audit(s, user.username, 'cluster.register', b.cluster_id); });
     json(res, 201, { cluster_id: b.cluster_id, name, token, note: '토큰은 지금 한 번만 표시됩니다. 대상 클러스터의 agent Secret에 저장하세요.' });
   });
   on('POST', '/api/v1/admin/clusters/:id/rotate', 'admin', async (req, res, { user, params }) => {
     if (!store.get().clusters.some((c) => c.cluster_id === params.id)) return json(res, 404, { error: 'not found' });
     const token = newToken();
-    await store.update((s) => { const c = s.clusters.find((x) => x.cluster_id === params.id); c.tokenHash = sha256(token); c.tokenIssued = new Date().toISOString(); auth.audit(s, user.username, 'cluster.rotate', params.id); });
+    await store.update((s) => { const c = s.clusters.find((x) => x.cluster_id === params.id); if (!c) throw Object.assign(new Error('not found'), { status: 404 }); c.tokenHash = sha256(token); c.tokenIssued = new Date().toISOString(); auth.audit(s, user.username, 'cluster.rotate', params.id); });
     json(res, 200, { cluster_id: params.id, token, note: '이전 토큰은 즉시 무효화되었습니다.' });
   });
   on('DELETE', '/api/v1/admin/clusters/:id', 'admin', async (req, res, { user, params }) => {
@@ -269,7 +365,7 @@ function startHub() {
     if (!cur) return json(res, 404, { error: 'not found' });
     const b = { ...svcOut(cur), ...(await readJson(req)) };
     const e = validService(b); if (e) return json(res, 400, { error: e });
-    await store.update((s) => { const x = s.services.find((y) => y.id === params.id); x.name = b.name.trim(); x.owner = (b.owner || '').trim(); x.members = uniqMembers(b.members); x.updated = new Date().toISOString(); auth.audit(s, user.username, 'service.update', x.name); });
+    await store.update((s) => { const x = s.services.find((y) => y.id === params.id); if (!x) throw Object.assign(new Error('not found'), { status: 404 }); x.name = b.name.trim(); x.owner = (b.owner || '').trim(); x.members = uniqMembers(b.members); x.updated = new Date().toISOString(); auth.audit(s, user.username, 'service.update', x.name); });
     json(res, 200, svcOut(store.get().services.find((x) => x.id === params.id)));
   });
   on('DELETE', '/api/v1/admin/services/:id', 'admin', async (req, res, { user, params }) => {
@@ -287,10 +383,11 @@ function startHub() {
     json(res, 200, store.get().settings);
   });
   on('GET', '/api/v1/admin/audit', 'admin', (req, res) => json(res, 200, store.get().audit.slice(0, 200)));
-  on('GET', '/api/v1/admin/system', 'admin', (req, res) => json(res, 200, {
+  on('GET', '/api/v1/admin/system', 'admin', async (req, res) => json(res, 200, {
     version: VERSION, mode: MODE, cluster_id: CLUSTER_ID, collectInterval: INTERVAL / 1000, store: store.backend, auth: auth.status(),
     sources: local?.snap.cluster.sources ?? null, lastCollect: local ? new Date(local.at).toISOString() : null, lastError, hubble: hubble?.status() ?? null,
     agents: [...agents.entries()].map(([id, a]) => ({ cluster_id: id, receivedAt: new Date(a.at).toISOString() })),
+    ha: { pod: POD, leaderElection: elector.status(), localFrom: local ? (local.via ? `복제 수신 (${local.via})` : '이 레플리카가 직접 수집') : null, storeSync: store.status(), peers: await peers.status() },
   }));
 
   const RANK = { viewer: 1, admin: 2 };
@@ -298,7 +395,12 @@ function startHub() {
     const url = new URL(req.url, 'http://x');
     try {
       if (url.pathname === '/healthz') return send(res, 200, 'ok\n', 'text/plain');
-      if (url.pathname === '/readyz') return send(res, local || !LOCAL_COLLECT ? 200 : 503, (local || !LOCAL_COLLECT ? 'ready' : 'collecting') + '\n', 'text/plain');
+      if (url.pathname === '/readyz') {
+        // ready once state is loaded and a local snapshot exists (own or replicated); a follower that cannot
+        // get one still becomes ready after 45s so a rolling update never stalls (the API then answers 503 "collecting")
+        const ok = store.loaded() && (local || !LOCAL_COLLECT || Date.now() - STARTED > 45000);
+        return send(res, ok ? 200 : 503, (ok ? 'ready' : 'starting') + '\n', 'text/plain');
+      }
       if (url.pathname.startsWith('/api/')) {
         const r = routes.find((x) => x.method === req.method && x.re.test(url.pathname));
         if (!r) return json(res, routes.some((x) => x.re.test(url.pathname)) ? 405 : 404, { error: 'not found' });
@@ -307,7 +409,8 @@ function startHub() {
         const user = auth.session(req);
         if (r.role && !user) return json(res, 401, { error: 'login required' });
         if (r.role && RANK[user.role] < RANK[r.role]) return json(res, 403, { error: 'forbidden' });
-        return await r.fn(req, res, { user, url, params: r.re.exec(url.pathname).groups || {} });
+        const params = Object.fromEntries(Object.entries(r.re.exec(url.pathname).groups || {}).map(([k, v]) => { try { return [k, decodeURIComponent(v)]; } catch { return [k, v]; } }));
+        return await r.fn(req, res, { user, url, params });
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'method not allowed', 'text/plain');
       let rel = decodeURIComponent(url.pathname);
@@ -322,5 +425,11 @@ function startHub() {
     }
   });
   server.listen(PORT, () => log(`kube-health hub ${VERSION} :${PORT} cluster=${CLUSTER_ID} localCollect=${LOCAL_COLLECT} static=${ROOT}`));
-  process.on('SIGTERM', () => { hubble?.stop(); server.close(() => process.exit(0)); });
+  process.on('SIGTERM', async () => {
+    // hand the lease over first so another replica takes collection over immediately
+    await elector.release();
+    hubble?.stop(); store.stop(); peers.close();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
+  });
 }

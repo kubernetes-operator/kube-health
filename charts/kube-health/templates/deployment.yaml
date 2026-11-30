@@ -4,8 +4,15 @@ metadata:
   name: {{ include "kh.fullname" . }}
   labels: {{- include "kh.labels" . | nindent 4 }}
 spec:
-  replicas: 1   # state + flow window are per-process; scale-out is not supported yet
+  {{- if eq .Values.mode "hub" }}
+  # HA: replicas share state via the state Secret (compare-and-swap), one elected leader collects the local
+  # cluster, and snapshots (local + agent pushes) are replicated over the authenticated peer channel.
+  replicas: {{ .Values.hub.replicas }}
+  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  {{- else }}
+  replicas: 1   # one agent per cluster (a second one would only push duplicates)
   strategy: { type: Recreate }
+  {{- end }}
   selector:
     matchLabels: {{- include "kh.selectorLabels" . | nindent 6 }}
   template:
@@ -25,7 +32,11 @@ spec:
         - name: {{ ternary "health-api" "agent" (eq .Values.mode "hub") }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          ports: [{ name: http, containerPort: 8080 }]
+          ports:
+            - { name: http, containerPort: 8080 }
+            {{- if eq .Values.mode "hub" }}
+            - { name: peer, containerPort: {{ .Values.hub.ha.peerPort }} }
+            {{- end }}
           env:
             - { name: MODE, value: {{ .Values.mode | quote }} }
             - { name: CLUSTER_ID, value: {{ .Values.cluster.id | quote }} }
@@ -40,6 +51,32 @@ spec:
             - { name: COOKIE_SECURE, value: {{ .Values.hub.cookieSecure | quote }} }
             - { name: AGENT_STALE_SECONDS, value: {{ .Values.hub.agentStaleSeconds | quote }} }
             - { name: TRUST_PROXY, value: {{ .Values.hub.trustProxyHeaders | quote }} }
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - { name: PEER_PORT, value: {{ .Values.hub.ha.peerPort | quote }} }
+            - { name: PEER_DNS, value: "{{ include "kh.fullname" . }}-peers.{{ .Release.Namespace }}.svc.{{ .Values.hub.ha.clusterDomain }}" }
+            - { name: LEADER_ELECTION, value: {{ .Values.hub.ha.leaderElection | quote }} }
+            - { name: LEASE_NAME, value: "{{ include "kh.fullname" . }}-leader" }
+            - { name: STATE_REFRESH_SECONDS, value: {{ .Values.hub.ha.stateRefreshSeconds | quote }} }
+            - { name: LOCAL_LOGIN, value: {{ .Values.hub.localLogin | quote }} }
+            {{- with .Values.hub.oidc }}{{ if .enabled }}
+            - { name: OIDC_ISSUER, value: {{ .issuerUrl | quote }} }
+            - { name: OIDC_CLIENT_ID, value: {{ .clientId | quote }} }
+            - { name: OIDC_REDIRECT_URL, value: {{ include "kh.oidcRedirect" $ | quote }} }
+            - { name: OIDC_SCOPES, value: {{ .scopes | quote }} }
+            - { name: OIDC_USERNAME_CLAIM, value: {{ .usernameClaim | quote }} }
+            - { name: OIDC_GROUPS_CLAIM, value: {{ .groupsClaim | quote }} }
+            - { name: OIDC_ADMIN_GROUPS, value: {{ join "," .adminGroups | quote }} }
+            - { name: OIDC_VIEWER_GROUPS, value: {{ join "," .viewerGroups | quote }} }
+            - { name: OIDC_ALLOWED_DOMAINS, value: {{ join "," .allowedDomains | quote }} }
+            - { name: OIDC_LABEL, value: {{ .label | quote }} }
+            {{- if .existingSecret }}
+            - name: OIDC_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: {{ .existingSecret }}, key: {{ .clientSecretKey }} } }
+            {{- end }}
+            {{- end }}{{ end }}
             - name: SESSION_KEY
               valueFrom: { secretKeyRef: { name: {{ .Values.hub.bootstrap.existingSecret }}, key: {{ .Values.hub.bootstrap.sessionKeyKey }}, optional: true } }
             - name: ADMIN_PASSWORD
@@ -62,4 +99,17 @@ spec:
       {{- end }}
       {{- with .Values.affinity }}
       affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if and (eq .Values.mode "hub") (gt (int .Values.hub.replicas) 1) }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints: {{- toYaml . | nindent 8 }}
+      {{- else }}
+      # default: spread replicas across nodes when possible
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "kh.selectorLabels" . | nindent 14 }}
+      {{- end }}
       {{- end }}

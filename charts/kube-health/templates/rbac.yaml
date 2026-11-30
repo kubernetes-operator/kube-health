@@ -77,5 +77,30 @@ metadata:
   labels: {{- include "kh.labels" . | nindent 4 }}
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ include "kh.fullname" . }}-state }
 subjects: [{ kind: ServiceAccount, name: {{ include "kh.serviceAccountName" . }}, namespace: {{ .Release.Namespace }} }]
+{{- if .Values.hub.ha.leaderElection }}
+---
+# HA leader election: one Lease in this namespace ("create" cannot be limited by resourceNames).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kh.fullname" . }}-leader
+  labels: {{- include "kh.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: ["{{ include "kh.fullname" . }}-leader"]
+    verbs: [get, update]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kh.fullname" . }}-leader
+  labels: {{- include "kh.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ include "kh.fullname" . }}-leader }
+subjects: [{ kind: ServiceAccount, name: {{ include "kh.serviceAccountName" . }}, namespace: {{ .Release.Namespace }} }]
+{{- end }}
 {{- end }}
 {{- end }}
