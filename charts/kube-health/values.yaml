@@ -25,6 +25,7 @@ hub:
   sessionTTLHours: 12
   cookieSecure: true                   # keep true behind TLS
   agentStaleSeconds: 60
+  trustProxyHeaders: true             # use CF-Connecting-IP / X-Forwarded-For for login rate limiting (set false if not behind a proxy)
   bootstrap:
     # Secret created by the operator (never by this chart):
     #   kubectl -n <ns> create secret generic kube-health-bootstrap \

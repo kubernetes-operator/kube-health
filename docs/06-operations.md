@@ -96,3 +96,22 @@ helm upgrade --install kube-health charts/kube-health -n playcehealth --create-n
 - OIDC/SSO is not implemented. The account model already separates roles, so it can be added later.
 - Long-term history and replay are not supported. Only the latest snapshot is kept.
 - The cluster selector refreshes on reload. New agents appear in the selector after a reload.
+
+## 8. Service Overview (user-defined services)
+- **Definition**: Admin → Services. Enter a name and owner, then pick the **(cluster, namespace)** pairs to group. Namespaces from different clusters can be mixed. The name alone is never used to merge objects across clusters.
+- **Screen** (`#/service/<id>`): the top **vitals banner** shows a breathing cell emblem, an ECG waveform and six vital signs. Below it the KPIs repeat the same six signs. The topology shows entry points (HTTPRoute) → one zone per namespace → shared/external dependencies.
+- **Vital signs** (all observed values, no weighted score):
+  | Sign | Basis | Rule |
+  |---|---|---|
+  | Availability | Ready Endpoints / declared (Ready Pods when there is no Service) | Everything ready = healthy · some = warning · 0 = critical |
+  | Stability | Problem Pods, Workloads with 0 ready | Workload down = critical, other problems = warning |
+  | Connectivity | Hubble drop ratio and drop reasons | >1% warning · >5% critical. No Hubble = not observed |
+  | Dependencies | Member clusters' CoreDNS, health of called Pods outside the service | Propagates at most as warning |
+  | Activity | Flows into the service from outside it, flows/s | 0 shows as "no inflow", not as a failure |
+  | Freshness | Collection age per member cluster | Over 60 seconds or no snapshot = unknown |
+- **Overall**: known failures dominate. When freshness is unknown or no core signal is observed, the overall state is **unknown** (never treated as healthy).
+- **Visual encoding**:
+  - Beat and breathing speed reflect activity on a log scale. They are visual values, **not a real BPM or request count**.
+  - Warning shows as an irregular rhythm with an amber section. Critical shows as a red flattened section. Unknown shows as a grey dotted line.
+  - Pausing or prefers-reduced-motion stops all motion; the state text remains.
+- History is not stored. The waveform shows the current state and does not represent a trend over time.

@@ -241,6 +241,43 @@ function startHub() {
     agents.delete(params.id);
     json(res, 200, { ok: true });
   });
+  // ---- services (user-defined groups of (cluster_id, namespace) pairs)
+  const DNS1123 = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+  function validService(b) {
+    if (typeof b.name !== 'string' || !b.name.trim() || b.name.length > 60) return 'name은 1~60자';
+    if (!Array.isArray(b.members) || !b.members.length || b.members.length > 100) return 'members는 1~100개';
+    for (const m of b.members) if (!m || !DNS1123.test(m.cluster_id || '') || !DNS1123.test(m.namespace || '')) return 'member는 {cluster_id, namespace} (DNS-1123)';
+    if (b.owner !== undefined && (typeof b.owner !== 'string' || b.owner.length > 60)) return 'owner는 60자 이하';
+    return null;
+  }
+  const svcOut = (x) => ({ id: x.id, name: x.name, owner: x.owner ?? '', members: x.members, created: x.created, updated: x.updated ?? null });
+  const uniqMembers = (ms) => [...new Map(ms.map((m) => [`${m.cluster_id}/${m.namespace}`, { cluster_id: m.cluster_id, namespace: m.namespace }])).values()];
+  on('GET', '/api/v1/services', 'viewer', (req, res) => json(res, 200, (store.get().services || []).map(svcOut)));
+  on('POST', '/api/v1/admin/services', 'admin', async (req, res, { user }) => {
+    const b = await readJson(req);
+    const e = validService(b); if (e) return json(res, 400, { error: e });
+    const ascii = b.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
+    const base = ascii.length >= 3 ? ascii : `svc-${sha256(b.name.trim()).slice(0, 8)}`; // non-latin names → stable short hash
+    let id = base; let n = 2;
+    while ((store.get().services || []).some((x) => x.id === id)) id = `${base}-${n++}`;
+    const item = { id, name: b.name.trim(), owner: (b.owner || '').trim(), members: uniqMembers(b.members), created: new Date().toISOString() };
+    await store.update((s) => { (s.services ||= []).push(item); auth.audit(s, user.username, 'service.create', `${item.name} (${item.members.length} namespaces)`); });
+    json(res, 201, svcOut(item));
+  });
+  on('PATCH', '/api/v1/admin/services/:id', 'admin', async (req, res, { user, params }) => {
+    const cur = (store.get().services || []).find((x) => x.id === params.id);
+    if (!cur) return json(res, 404, { error: 'not found' });
+    const b = { ...svcOut(cur), ...(await readJson(req)) };
+    const e = validService(b); if (e) return json(res, 400, { error: e });
+    await store.update((s) => { const x = s.services.find((y) => y.id === params.id); x.name = b.name.trim(); x.owner = (b.owner || '').trim(); x.members = uniqMembers(b.members); x.updated = new Date().toISOString(); auth.audit(s, user.username, 'service.update', x.name); });
+    json(res, 200, svcOut(store.get().services.find((x) => x.id === params.id)));
+  });
+  on('DELETE', '/api/v1/admin/services/:id', 'admin', async (req, res, { user, params }) => {
+    if (!(store.get().services || []).some((x) => x.id === params.id)) return json(res, 404, { error: 'not found' });
+    await store.update((s) => { s.services = s.services.filter((x) => x.id !== params.id); auth.audit(s, user.username, 'service.delete', params.id); });
+    json(res, 200, { ok: true });
+  });
+
   on('GET', '/api/v1/admin/settings', 'admin', (req, res) => json(res, 200, store.get().settings));
   on('PUT', '/api/v1/admin/settings', 'admin', async (req, res, { user }) => {
     const b = await readJson(req);

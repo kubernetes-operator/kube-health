@@ -19,6 +19,8 @@ import { nodeLive } from './views/live/node-live.js';
 import { renderLogin } from './components/login.js';
 import { renderAdmin } from './components/admin.js';
 import { api } from './util/api.js';
+import { serviceLive } from './views/live/service-live.js';
+import { renderVitals } from './components/vitals.js';
 
 const adapter = createMockAdapter();
 let rerender = () => {};
@@ -56,6 +58,10 @@ if (authInfo?.user) {
 // LIVE first (same-origin hub). Falls back to DEMO-only when no backend is present.
 const live = authInfo?.user ? await createLiveAdapter({ onUpdate: (cid) => rerender(cid), onUnauthorized: () => location.reload() }) : null;
 $('mode-tag').textContent = live ? 'LIVE + DEMO' : 'DEMO / OFFLINE';
+let services = [];
+async function loadServices() { try { services = live ? await api('GET', 'services') : []; } catch { services = []; } }
+await loadServices();
+if (live) $('nav-service').classList.remove('hidden');
 const liveClusters = live ? live.listClusters() : [];
 const liveIds = new Set(liveClusters.map((c) => c.cluster_id));
 const clusters = [...liveClusters, ...adapter.listClusters()];
@@ -89,7 +95,23 @@ function loadingView(st) {
   };
 }
 
+function serviceEmpty(msg) {
+  return { page: 'service', live: true, heading: 'Service Health & Traffic Topology', subtitle: 'Service quality / vital signs / namespaces grouped by service', scopeTag: 'SERVICE', filters: [], stats: [], target: null, banner: msg,
+    graph: { title: '01 / Service live topology', hint: '', viewBox: [1160, 120], minWidth: 600, zones: [], nodes: [], edges: [], legend: [] }, defaultSelected: null,
+    inspect: () => ({ kicker: 'SERVICE', title: '서비스 없음', health: 'unknown', rows: [], meta: [], metrics: [], source: '', note: '', actions: [] }),
+    table: { title: '03 / Workloads in service', hint: '', cols: [], rows: [] }, signals: { title: '04 / Vital signals', hint: '', cols: [], rows: [] }, stamp: 'SERVICE', footer: '' };
+}
+
 function buildView(st) {
+  if (st.page === 'service') {
+    if (!live) return serviceEmpty('Service Overview는 LIVE 백엔드(hub)에서만 사용할 수 있습니다.');
+    if (!services.length) return serviceEmpty(me?.role === 'admin' ? '정의된 서비스가 없습니다. Admin → 서비스에서 이름을 정하고 네임스페이스를 묶어 주세요.' : '정의된 서비스가 없습니다. 관리자에게 서비스 정의를 요청하세요.');
+    const def = services.find((x) => x.id === st.service) ?? services[0];
+    const snaps = Object.fromEntries([...new Set(def.members.map((m) => m.cluster_id))].map((cid) => [cid, live.getSnapshot(cid)]).filter(([, v]) => v));
+    const vm = serviceLive(def, snaps, { selected: st.selected });
+    vm.target = { label: 'Service', value: def.id, options: services.map((x) => ({ value: x.id, label: x.name })) };
+    return vm;
+  }
   if (st.page === 'fleet') return fleetView(clusters.map((c) => snapshotFor(c.cluster_id)).filter(Boolean), scenarioLabels);
   const snap = snapshotFor(st.cluster);
   if (!snap) return loadingView(st);
@@ -117,7 +139,7 @@ $('nav').addEventListener('click', (e) => {
 });
 $('target').addEventListener('change', (e) => {
   const st = store.get();
-  store.set(st.page === 'namespace' ? { ns: e.target.value, selected: null } : { node: e.target.value, selected: null });
+  store.set(st.page === 'namespace' ? { ns: e.target.value, selected: null } : st.page === 'service' ? { service: e.target.value, selected: null } : { node: e.target.value, selected: null });
 });
 $('scenario').addEventListener('change', (e) => { store.set({ selected: null }, { silent: true }); store.setScenario(store.get().cluster, e.target.value); });
 $('pause').addEventListener('click', () => { store.set({ paused: !store.get().paused }); });
@@ -262,14 +284,14 @@ function renderFleet(vm) {
 
 function renderAdminPage(st) {
   for (const b of $('nav').querySelectorAll('button')) { const on = b.dataset.page === 'admin'; b.classList.toggle('active', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
-  for (const id of ['tools', 'stats', 'details', 'fleet', 'banner']) $(id).classList.add('hidden');
+  for (const id of ['tools', 'stats', 'details', 'fleet', 'banner', 'vitals']) $(id).classList.add('hidden');
   $('admin').classList.remove('hidden');
   $('heading').textContent = 'Administration';
   $('subtitle').textContent = '사용자 · 클러스터 등록 · 표시 정책 · 감사 로그';
   $('scope').textContent = 'ADMIN';
   $('footer').textContent = '관리 작업은 감사 로그에 기록됩니다. 비밀번호와 에이전트 토큰은 해시로만 저장됩니다.';
   animator.clear();
-  renderAdmin($('admin'), { me, onClustersChanged: () => live?.refresh() }).catch((e) => { $('admin').textContent = '관리 화면을 불러오지 못했습니다: ' + e.message; });
+  renderAdmin($('admin'), { me, live, clusters, onClustersChanged: () => live?.refresh(), onServicesChanged: loadServices }).catch((e) => { $('admin').textContent = '관리 화면을 불러오지 못했습니다: ' + e.message; });
   if (location.hash !== '#/admin') history.pushState(null, '', '#/admin');
   document.body.dataset.page = 'admin';
   document.body.dataset.ready = 'true';
@@ -283,6 +305,8 @@ function render(st) {
   $('admin').classList.add('hidden');
   $('stats').classList.remove('hidden');
   const vm = buildView(st);
+  $('vitals').classList.toggle('hidden', !vm.vitals);
+  if (vm.vitals) renderVitals($('vitals'), vm, { paused: st.paused }); else $('vitals').replaceChildren();
   renderShell(st, vm);
   renderToolbar(st, vm);
   const isFleet = st.page === 'fleet';
@@ -292,7 +316,7 @@ function render(st) {
   animator.setPaused(st.paused);
   // keep store in sync with the view's resolved target (e.g. fallback namespace/node for this cluster)
   if (vm.target && !isFleet) {
-    const key = st.page === 'namespace' ? 'ns' : 'node';
+    const key = st.page === 'namespace' ? 'ns' : st.page === 'service' ? 'service' : 'node';
     if (st[key] !== vm.target.value) store.set({ [key]: vm.target.value }, { silent: true });
   }
   const hash = toHash(st);

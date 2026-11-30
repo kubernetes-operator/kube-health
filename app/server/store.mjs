@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import https from 'node:https';
 
 const SA = '/var/run/secrets/kubernetes.io/serviceaccount';
-const EMPTY = () => ({ version: 1, users: [], clusters: [], settings: { maskInternalIps: false }, audit: [] });
+const EMPTY = () => ({ version: 1, users: [], clusters: [], services: [], settings: { maskInternalIps: false }, audit: [] });
 
 export function createStore({ secretName = process.env.STATE_SECRET || 'kube-health-state', file = process.env.STATE_FILE } = {}) {
   const inCluster = !file && fs.existsSync(SA + '/token');

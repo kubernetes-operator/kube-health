@@ -76,19 +76,21 @@ export function createAuth({ store, sessionKey = process.env.SESSION_KEY, adminP
       return { username: u.username, role: u.role };
     },
     async login(req, username, password) {
-      const ip = req.socket.remoteAddress + '|' + (req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || '');
-      const a = attempts.get(ip) || { n: 0, until: 0 };
-      if (a.until > Date.now()) return { error: '로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요.', status: 429 };
+      // client IP: forwarded headers only when explicitly trusted (behind Cloudflare/Gateway), else the socket peer
+      const fwd = process.env.TRUST_PROXY === 'true' ? (req.headers['cf-connecting-ip'] || String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) : '';
+      const keys = ['ip:' + (fwd || req.socket.remoteAddress), 'user:' + String(username || '').slice(0, 32).toLowerCase()];
+      // per-user lockout cannot be bypassed by rotating IPs/headers
+      if (keys.some((k) => (attempts.get(k)?.until ?? 0) > Date.now())) return { error: '로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요.', status: 429 };
       if (!key) return { error: '서버에 세션 키(SESSION_KEY)가 설정되지 않았습니다. 관리자에게 부트스트랩 Secret 설정을 요청하세요.', status: 503 };
       const u = store.get().users.find((x) => x.username === String(username || '') && !x.disabled);
       const ok = u ? await verifyPassword(String(password || ''), u.hash) : (await hashPassword('dummy-timing-equalizer'), false);
       if (!ok) {
-        a.n++; if (a.n >= 5) { a.until = Date.now() + 60_000 * Math.min(15, a.n - 4); }
-        attempts.set(ip, a);
+        for (const k of keys) { const a = attempts.get(k) || { n: 0, until: 0 }; a.n++; if (a.n >= 5) a.until = Date.now() + 60_000 * Math.min(15, a.n - 4); attempts.set(k, a); }
+        if (attempts.size > 10000) attempts.clear(); // bound memory
         await store.update((s) => audit(s, String(username || '?').slice(0, 32), 'login.failed'));
         return { error: '사용자 이름 또는 비밀번호가 올바르지 않습니다.', status: 401 };
       }
-      attempts.delete(ip);
+      for (const k of keys) attempts.delete(k);
       const now = Math.floor(Date.now() / 1000);
       const cookie = `${COOKIE}=${sign({ sub: u.username, iat: now, exp: now + TTL })}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${TTL}${secureCookie ? '; Secure' : ''}`;
       await store.update((s) => { const x = s.users.find((y) => y.username === u.username); x.lastLogin = new Date().toISOString(); audit(s, u.username, 'login'); });

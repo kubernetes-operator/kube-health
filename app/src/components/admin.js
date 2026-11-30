@@ -8,10 +8,10 @@ const field = (label, input) => h('label', { class: 'field' }, h('span', { text:
 const msg = () => h('div', { class: 'admin-msg', role: 'status' });
 const show = (el, text, bad = false) => { el.textContent = text; el.className = 'admin-msg ' + (bad ? 'status-bad' : 'status-ok'); };
 
-export async function renderAdmin(container, { me, onClustersChanged }) {
+export async function renderAdmin(container, { me, live, clusters: allClusters = [], onClustersChanged, onServicesChanged = () => {} }) {
   container.replaceChildren(h('div', { class: 'muted', text: '불러오는 중…' }));
-  const [users, clusters, settings, system, audit] = await Promise.all(['admin/users', 'admin/clusters', 'admin/settings', 'admin/system', 'admin/audit'].map((p) => api('GET', p)));
-  const reload = () => renderAdmin(container, { me, onClustersChanged });
+  const [users, clusters, settings, system, audit, services] = await Promise.all(['admin/users', 'admin/clusters', 'admin/settings', 'admin/system', 'admin/audit', 'services'].map((p) => api('GET', p)));
+  const reload = () => renderAdmin(container, { me, live, clusters: allClusters, onClustersChanged, onServicesChanged });
 
   // ---- users
   const uMsg = msg();
@@ -67,6 +67,44 @@ export async function renderAdmin(container, { me, onClustersChanged }) {
   const addCluster = h('form', { class: 'admin-form' }, field('cluster_id', cid), field('표시 이름', cname), h('button', { type: 'submit', text: '클러스터 등록 (토큰 발급)' }));
   addCluster.addEventListener('submit', async (e) => { e.preventDefault(); try { const r = await api('POST', 'admin/clusters', { cluster_id: cid.value.trim(), name: cname.value.trim() }); showToken(r, '신규'); show(cMsg, '등록됨 — 에이전트 설치 후 15초 내 수신됩니다'); onClustersChanged(); cid.value = ''; cname.value = ''; } catch (x) { show(cMsg, x.message, true); } });
 
+  // ---- services (name + selected (cluster, namespace) pairs)
+  const svMsg = msg();
+  const nsByCluster = clusters.map((c) => {
+    const snap = live?.getSnapshot(c.cluster_id);
+    const nss = snap ? [...new Set(Object.values(snap.entities).filter((e) => e.kind === 'Pod').map((e) => e.namespace))].sort() : [];
+    return { cluster_id: c.cluster_id, name: c.name, nss };
+  });
+  const svTable = h('div', { class: 'tablewrap' });
+  renderTable(svTable, { cols: ['서비스', '네임스페이스', '담당', ''], rows: services.map((x) => ({ cells: [{ text: x.name }, { text: x.members.map((m) => `${m.cluster_id}/${m.namespace}`).join(', ') }, { text: x.owner || '-' }, { text: '' }] })) });
+  const svName = h('input', { name: 'svc-name', placeholder: '예: 카페 드 리옹', maxlength: 60, autocomplete: 'off' });
+  const svOwner = h('input', { name: 'svc-owner', placeholder: '담당 (선택)', maxlength: 60, autocomplete: 'off' });
+  const svFilter = h('input', { name: 'svc-filter', placeholder: '네임스페이스 검색', autocomplete: 'off' });
+  let editing = null;
+  const boxes = h('div', { class: 'ns-picker' }, ...nsByCluster.map((c) => h('fieldset', {}, h('legend', { text: `${c.name} (${c.cluster_id})` }),
+    ...(c.nss.length ? c.nss.map((n) => h('label', { class: 'check ns-item', 'data-ns': n }, h('input', { type: 'checkbox', value: `${c.cluster_id}/${n}` }), h('span', { text: ' ' + n })))
+      : [h('span', { class: 'muted', text: '스냅샷 수신 전 — 잠시 후 다시 열어 주세요' })]))));
+  svFilter.addEventListener('input', () => { const q = svFilter.value.trim(); boxes.querySelectorAll('.ns-item').forEach((l) => l.classList.toggle('hidden', !!q && !l.dataset.ns.includes(q))); });
+  const svBtn = h('button', { type: 'submit', text: '서비스 저장' });
+  const svCancel = h('button', { type: 'button', class: 'hidden', text: '편집 취소', onclick: () => reload() });
+  const svForm = h('form', { class: 'svc-form' }, h('div', { class: 'admin-form' }, field('서비스 이름', svName), field('담당', svOwner), field('필터', svFilter)), boxes, h('div', { class: 'admin-actions' }, svBtn, svCancel));
+  svForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const members = [...boxes.querySelectorAll('input:checked')].map((b) => { const [cluster_id, namespace] = b.value.split('/'); return { cluster_id, namespace }; });
+    try {
+      if (editing) await api('PATCH', `admin/services/${editing}`, { name: svName.value.trim(), owner: svOwner.value.trim(), members });
+      else await api('POST', 'admin/services', { name: svName.value.trim(), owner: svOwner.value.trim(), members });
+      show(svMsg, '저장됨 — Service Overview에서 확인하세요'); await onServicesChanged(); reload();
+    } catch (x) { show(svMsg, x.message, true); }
+  });
+  svTable.querySelectorAll('tbody tr').forEach((tr, i) => {
+    const x = services[i];
+    const td = tr.lastElementChild; td.className = 'admin-actions';
+    td.append(
+      h('button', { type: 'button', text: '편집', onclick: () => { editing = x.id; svName.value = x.name; svOwner.value = x.owner || ''; boxes.querySelectorAll('input').forEach((b) => { b.checked = x.members.some((m) => `${m.cluster_id}/${m.namespace}` === b.value); }); svBtn.textContent = '변경 저장'; svCancel.classList.remove('hidden'); svName.focus(); } }),
+      h('button', { type: 'button', text: '삭제', onclick: async () => { if (!confirm(`서비스 "${x.name}"을(를) 삭제할까요? (네임스페이스/리소스에는 영향 없음)`)) return; try { await api('DELETE', `admin/services/${x.id}`); await onServicesChanged(); show(svMsg, '삭제됨'); reload(); } catch (e) { show(svMsg, e.message, true); } } }),
+    );
+  });
+
   // ---- settings
   const sMsg = msg();
   const mask = h('input', { type: 'checkbox', name: 'mask-ips', checked: !!settings.maskInternalIps });
@@ -87,6 +125,7 @@ export async function renderAdmin(container, { me, onClustersChanged }) {
       panel('설정', '표시 정책', h('label', { class: 'check' }, mask, h('span', { text: ' 내부 IP 마스킹 (예: 192.168.x.x) — API 응답 단계에서 적용' })), sMsg),
       panel('시스템', '수집/저장 상태', ...sys.map(([k, v]) => h('div', { class: 'kv' }, h('span', { text: k }), h('b', { text: String(v) })))),
     ),
+    panel('서비스', '사용자가 이름을 정한 네임스페이스 묶음 · (클러스터, 네임스페이스) 단위', svTable, svForm, svMsg),
     panel('감사 로그', '최근 200건 (로그인, 사용자/클러스터/설정 변경)', (() => { const t = h('div', { class: 'tablewrap' }); renderTable(t, { cols: ['시각', '사용자', '동작', '내용'], rows: audit.map((a) => ({ cells: [{ text: a.at.replace('T', ' ').slice(0, 19) }, { text: a.actor }, { text: a.action, cls: a.action === 'login.failed' ? 'status-warn' : '' }, { text: a.detail }] })) }); return t; })()),
   );
 }

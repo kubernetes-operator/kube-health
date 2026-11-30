@@ -42,7 +42,7 @@ before(async () => {
   fakeA = await startFakeCluster('hubside');
   fakeB = await startFakeCluster('edge');
   const hp = port();
-  hub = { base: `http://127.0.0.1:${hp}`, ...startProc({ MODE: 'hub', PORT: String(hp), CLUSTER_ID: 'hubc', CLUSTER_NAME: 'Hub cluster', K8S_API: fakeA.url, PROM_URL: fakeA.url + '/prom', STATE_FILE: path.join(tmp, 'state.json'), ADMIN_PASSWORD: ADMIN_PW, SESSION_KEY }) };
+  hub = { base: `http://127.0.0.1:${hp}`, ...startProc({ MODE: 'hub', PORT: String(hp), CLUSTER_ID: 'hubc', CLUSTER_NAME: 'Hub cluster', K8S_API: fakeA.url, PROM_URL: fakeA.url + '/prom', STATE_FILE: path.join(tmp, 'state.json'), ADMIN_PASSWORD: ADMIN_PW, SESSION_KEY, TRUST_PROXY: 'true' }) };
   await waitFor(async () => (await fetch(hub.base + '/healthz')).ok);
   await waitFor(async () => (await fetch(hub.base + '/readyz')).ok);
 });
@@ -132,6 +132,28 @@ test('settings: IP masking applies to API output; audit log records actions', as
 test('login rate limiting after repeated failures', async () => {
   const c = new Client(hub.base);
   let last;
-  for (let i = 0; i < 7; i++) last = await c.req('POST', '/api/v1/auth/login', { username: 'admin', password: 'definitely-wrong-' + i });
-  assert.equal(last.status, 429);
+  for (let i = 0; i < 7; i++) last = await c.req('POST', '/api/v1/auth/login', { username: 'ratelimit-probe', password: 'definitely-wrong-' + i }, { headers: { 'x-forwarded-for': `198.51.100.${i}` } });
+  assert.equal(last.status, 429, 'per-user lockout even when the forwarded IP changes');
+});
+
+test('services: admin CRUD with validation, viewer can list, audit recorded', async () => {
+  const admin = new Client(hub.base);
+  await admin.req('POST', '/api/v1/auth/login', { username: 'admin', password: ADMIN_PW });
+  assert.equal((await admin.req('POST', '/api/v1/admin/services', { name: '', members: [] })).status, 400);
+  assert.equal((await admin.req('POST', '/api/v1/admin/services', { name: 'x', members: [{ cluster_id: 'Bad_ID', namespace: 'app' }] })).status, 400);
+  const c = await admin.req('POST', '/api/v1/admin/services', { name: '카페 드 리옹', owner: 'team-a', members: [{ cluster_id: 'hubc', namespace: 'app' }, { cluster_id: 'hubc', namespace: 'app' }, { cluster_id: 'edge-1', namespace: 'app' }] });
+  assert.equal(c.status, 201);
+  assert.equal(c.data.members.length, 2, 'duplicates removed');
+  const id = c.data.id;
+  const u = await admin.req('PATCH', `/api/v1/admin/services/${id}`, { members: [{ cluster_id: 'hubc', namespace: 'kube-system' }] });
+  assert.equal(u.data.members[0].namespace, 'kube-system');
+  const vpw = crypto.randomBytes(15).toString('base64url');
+  await admin.req('POST', '/api/v1/admin/users', { username: 'viewer2', password: vpw, role: 'viewer' });
+  const v = new Client(hub.base);
+  await v.req('POST', '/api/v1/auth/login', { username: 'viewer2', password: vpw });
+  assert.equal((await v.req('GET', '/api/v1/services')).data.length, 1);
+  assert.equal((await v.req('POST', '/api/v1/admin/services', { name: 'y', members: [{ cluster_id: 'hubc', namespace: 'app' }] })).status, 403);
+  assert.equal((await admin.req('DELETE', `/api/v1/admin/services/${id}`)).status, 200);
+  const audit = (await admin.req('GET', '/api/v1/admin/audit')).data.map((a) => a.action);
+  for (const a of ['service.create', 'service.update', 'service.delete']) assert.ok(audit.includes(a), a);
 });

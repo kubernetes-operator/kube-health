@@ -39,6 +39,7 @@ spec:
             - { name: SESSION_TTL_HOURS, value: {{ .Values.hub.sessionTTLHours | quote }} }
             - { name: COOKIE_SECURE, value: {{ .Values.hub.cookieSecure | quote }} }
             - { name: AGENT_STALE_SECONDS, value: {{ .Values.hub.agentStaleSeconds | quote }} }
+            - { name: TRUST_PROXY, value: {{ .Values.hub.trustProxyHeaders | quote }} }
             - name: SESSION_KEY
               valueFrom: { secretKeyRef: { name: {{ .Values.hub.bootstrap.existingSecret }}, key: {{ .Values.hub.bootstrap.sessionKeyKey }}, optional: true } }
             - name: ADMIN_PASSWORD
